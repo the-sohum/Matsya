@@ -1,0 +1,19 @@
+# FILE:                  backend/config/intent_training.yaml
+# PURPOSE:               Multilingual labeled training utterances (`kn`, `en`, `hi`) for the local `scikit-learn` intent classifier.
+# FEATURES:              Voice assistant intent routing (F5), WhatsApp free-text/voice safety Q&A (F23)
+# TECH:                  YAML dataset consumed by `scripts/train_intent_classifier.py` and `voice_rag/intent.py`.
+# CONTENTS TO IMPLEMENT:
+#   - `intents`:
+#     * `status_check`: queries like "Can I go out at Malpe tomorrow 6 AM?" in `kn`, `en`, `hi`
+#     * `bloom_query`: queries like "Is there an algal bloom near Karwar?" in `kn`, `en`, `hi`
+#     * `fish_zone_query`: queries like "Where are fish likely today?" in `kn`, `en`, `hi`
+#     * `sos`: distress / emergency / help phrases in `kn`, `en`, `hi`
+#     * `safe_route`: "route to safe harbour", "nearest shelter" phrases in `kn`, `en`, `hi`
+#     * `account_action`: change site, language, alert time, phone number, unsubscribe in `kn`, `en`, `hi`
+#     * `general_rag`: fishing ban rules, CRZ, welfare schemes, general marine safety questions in `kn`, `en`, `hi`
+# INPUTS:                Read by `scripts/train_intent_classifier.py`.
+# OUTPUTS:               Trained TF-IDF / character n-gram + linear/logistic classifier artifact for low-latency intent routing.
+# CONNECTS TO:           backend/scripts/train_intent_classifier.py, backend/app/voice_rag/intent.py, backend/app/whatsapp/state_machine.py.
+# DATA NOTES:            Include Romanized Kannada (Kanglish) as well as Kannada script (`kn`) utterances to handle WhatsApp text typing habits.
+# GOTCHAS:               Emergency `sos` intent must have high recall and low false-negative rate; confirm destructive/SOS actions via interactive confirmation where appropriate.
+# TODO:                  1) Curate balanced `kn`, Romanized `kn`, `en`, and `hi` utterances per intent 2) Run `train_intent_classifier.py` to build artifact.

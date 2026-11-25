@@ -1,0 +1,24 @@
+# FILE:                  backend/config/message_templates.yaml
+# PURPOSE:               Deterministic localized message templates (Kannada `kn`, English `en`, Hindi `hi`) for advisories, alerts, SOS, and disclaimers.
+# FEATURES:              Site-wise status (F1), Daily messages (F3), Urgent alerts (F4), SOS (F16), Safe route (F19), Trip check-in (F20), WhatsApp Q&A (F23)
+# TECH:                  YAML template catalog loaded by `advisory/templates.py` with strict fallback chain `kn` -> `en` -> `hi`.
+# CONTENTS TO IMPLEMENT:
+#   - `disclaimers` (`kn`, `en`, `hi`):
+#     * `follow_official_warnings`: mandatory on every advisory
+#     * `not_epirb_vhf`: mandatory on SOS responses
+#     * `guidance_not_navigation`: mandatory on safe-route responses
+#     * `conditions_not_guarantee`: mandatory on F12 site rating
+#     * `non_official_fish_hint`: mandatory on F10 fish aggregation index
+#     * `bloom_caveat`: `"possible bloom detected by satellite"` and `"no clear pass"` for cloud cover
+#   - `templates` (each with `kn`, `en`, `hi` strings and `{placeholder}` variables):
+#     * `status_summary`, `status_no_data`, `daily_advisory`, `urgent_no_go_alert`, `urgent_cyclone_alert`
+#     * `sos_to_contact`, `sos_user_confirm`, `sos_cancelled`
+#     * `trip_overdue_reminder`, `trip_overdue_family_alert`
+#     * `safe_route_summary`
+# INPUTS:                Template key, user language (`kn`/`en`/`hi`), and validated domain context dictionary.
+# OUTPUTS:               Rendered localized strings with deterministic provenance (`source`, `is_official`, `last_updated`).
+# CONNECTS TO:           backend/app/advisory/templates.py, backend/app/alerts/service.py, backend/app/safety/sos.py, backend/app/whatsapp/flows_safety.py.
+# DATA NOTES:            Keep WhatsApp reply strings concise (~3 short lines) for low-literacy readability on small screens.
+# GOTCHAS:               Templates must NEVER be bypassed by LLM generation for safety alerts, SOS, or check-in escalations.
+# TODO:                  1) Author verified Kannada (`kn`), English (`en`), and Hindi (`hi`) copy reviewed by native coastal Kannada speakers
+#                        2) Ensure every advisory template includes `{source}`, `{last_updated}`, and the official-warning disclaimer.

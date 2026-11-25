@@ -1,0 +1,19 @@
+# FILE:                  backend/pyproject.toml
+# PURPOSE:               Python 3.12 project metadata, runtime dependencies, dev/test dependencies, pytest settings, and ruff lint rules.
+# FEATURES:              Platform build and dependency management across all 5 Hackathon Tracks
+# TECH:                  PEP 621 `pyproject.toml`, Hatchling/Setuptools, FastAPI, SQLAlchemy 2.0, GeoAlchemy2, pgvector, APScheduler, xarray, rasterio, scikit-learn, anthropic, sentence-transformers, pytest, ruff.
+# CONTENTS TO IMPLEMENT:
+#   - `[project]`: name `fisher-safety-backend`, `requires-python = ">=3.12"`, core dependencies:
+#     `fastapi`, `uvicorn[standard]`, `pydantic>=2`, `pydantic-settings`, `sqlalchemy[asyncio]>=2.0`, `asyncpg`,
+#     `geoalchemy2`, `pgvector`, `alembic`, `apscheduler`, `httpx`, `python-multipart`, `pyyaml`,
+#     `numpy`, `xarray`, `netCDF4`, `rasterio`, `shapely`, `scikit-image`, `pyproj`, `scikit-learn`,
+#     `anthropic`, `sentence-transformers`, `python-jose[cryptography]`, `twilio`
+#   - `[project.optional-dependencies].dev`: `pytest`, `pytest-asyncio`, `ruff`
+#   - `[tool.pytest.ini_options]`: `asyncio_mode = "auto"`, `testpaths = ["tests"]`
+#   - `[tool.ruff]`: `target-version = "py312"`, `line-length = 100`, select lint rules
+# INPUTS:                Installed during `backend/Dockerfile` build or local virtualenv setup.
+# OUTPUTS:               Reproducible Python environment and test/linter configuration.
+# CONNECTS TO:           backend/Dockerfile, Makefile, backend/tests/conftest.py.
+# DATA NOTES:            Speech/translation fallbacks (`AI4Bharat IndicConformer`, `IndicTrans2`) may be placed in an optional `[ml-local]` extra due to model weight size.
+# GOTCHAS:               Pin major versions carefully for `numpy`, `rasterio`, and `netCDF4` to avoid ABI mismatches with system GDAL.
+# TODO:                  1) Declare `[build-system]` and `[project]` dependencies 2) Configure `[tool.pytest.ini_options]` and `[tool.ruff]`.

@@ -1,0 +1,19 @@
+# FILE:                  backend/seeds/safe_locations.yaml
+# PURPOSE:               Seed dataset schema for sheltered harbours, safe landing sites, and coastal relief shelters (`SRID 4326`).
+# FEATURES:              Route to a safer location (F19)
+# TECH:                  YAML seed loaded by `backend/scripts/seed_db.py` (optionally enriched via `ingestion/osm_places.py`) into `safe_locations`.
+# CONTENTS TO IMPLEMENT:
+#   - List under `safe_locations:` where each entry defines:
+#     * `name_en`, `name_kn`, `name_hi`: localized shelter/harbour name
+#     * `location_type`: `HARBOUR` | `LANDING_SITE` | `RELIEF_SHELTER`
+#     * `linked_site_code`: optional matching `landing_sites.code` so `status != NO_GO` can be checked
+#     * `lat`: `TODO: verified latitude`
+#     * `lon`: `TODO: verified longitude`
+#     * `facilities`: `{berthing: bool, medical: bool, shelter: bool}`
+#     * `is_active`: `true`
+# INPUTS:                Read by `scripts/seed_db.py`.
+# OUTPUTS:               Upserts `safe_locations` rows with `SRID 4326` Point geometry.
+# CONNECTS TO:           backend/scripts/seed_db.py, backend/app/safety/models.py, backend/app/safety/routing.py, backend/app/ingestion/osm_places.py.
+# DATA NOTES:            NEVER invent coordinates; cross-check against official harbour authorities and Karnataka SDMA cyclone shelter registries.
+# GOTCHAS:               A safe harbour linked to a `landing_site` MUST be excluded by `safety/routing.py` whenever that site's current status is `NO_GO`.
+# TODO:                  1) Populate verified Karnataka sheltered harbours and coastal relief shelters with `TODO`-resolved coordinates.

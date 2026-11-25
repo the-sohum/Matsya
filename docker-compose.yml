@@ -1,0 +1,17 @@
+# FILE:                  docker-compose.yml
+# PURPOSE:               Local-first multi-container orchestration running PostgreSQL (PostGIS + pgvector) and the FastAPI backend on a developer laptop.
+# FEATURES:              Platform local-first boot, Database persistence, Single-instance APScheduler backend
+# TECH:                  Docker Compose v2, PostgreSQL 16 + PostGIS + pgvector, Uvicorn/FastAPI.
+# CONTENTS TO IMPLEMENT:
+#   - `services.db`: builds `backend/db/Dockerfile`, loads `.env`, exposes internal Postgres port, mounts `pg_data` volume, defines `pg_isready` healthcheck
+#   - `services.backend`: builds `backend/Dockerfile`, `depends_on: db (condition: service_healthy)`, loads `.env`, maps backend HTTP port,
+#     mounts `audio_cache` volume, runs `alembic upgrade head` then launches single-worker `uvicorn app.main:app`
+#   - `services.frontend`: commented-out placeholder service block noting framework undecided (`frontend/README.md`)
+#   - `volumes`: `pg_data`, `audio_cache`
+# INPUTS:                `.env` environment variables, `backend/db/Dockerfile`, `backend/Dockerfile`.
+# OUTPUTS:               Running local Postgres+PostGIS+pgvector instance and FastAPI server with `/health`, `/api/v1`, `/webhooks/whatsapp`, `/admin`.
+# CONNECTS TO:           backend/Dockerfile, backend/db/Dockerfile, backend/alembic/env.py, backend/app/main.py.
+# DATA NOTES:            `TZ=Asia/Kolkata` must be passed to both `db` and `backend` containers.
+# GOTCHAS:               CRITICAL: Uvicorn MUST run with `--workers 1` because APScheduler runs in-process; multiple workers would duplicate scheduled WhatsApp/SMS alerts.
+# TODO:                  1) Define `db` service with PostGIS/pgvector image and healthcheck 2) Define `backend` service waiting on `db` healthcheck
+#                        3) Add startup command running Alembic migrations before single-worker Uvicorn 4) Keep `frontend` service commented out until framework is chosen.

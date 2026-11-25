@@ -1,0 +1,19 @@
+# FILE:                  backend/seeds/helplines.yaml
+# PURPOSE:               Seed dataset schema for official emergency helplines (Coast Guard, Coastal Security Police, Fisheries Dept, Disaster Helpline).
+# FEATURES:              Call Coast Guard or helpline (F17), Route to a safer location (F19), WhatsApp SOS menu (F24)
+# TECH:                  YAML seed loaded by `backend/scripts/seed_db.py` into `helplines` (also admin-editable via `/admin`).
+# CONTENTS TO IMPLEMENT:
+#   - List under `helplines:` where each entry defines:
+#     * `name_en`, `name_kn`, `name_hi`: localized agency/service name
+#     * `category`: `COAST_GUARD` | `COASTAL_POLICE` | `DISASTER_CONTROL` | `FISHERIES_DEPT` | `AMBULANCE`
+#     * `phone_number`: `TODO: confirm official verified helpline number`
+#     * `whatsapp_number`: `TODO: confirm if available, else null`
+#     * `display_order`: integer priority
+#     * `is_official`: `true`
+#     * `is_active`: `true`
+# INPUTS:                Read by `scripts/seed_db.py`.
+# OUTPUTS:               Upserts `helplines` rows served as tap-to-call buttons/links in Web App and WhatsApp.
+# CONNECTS TO:           backend/scripts/seed_db.py, backend/app/safety/helplines.py, backend/app/admin/router.py.
+# DATA NOTES:            NEVER invent or guess emergency phone numbers; verify every number against official Karnataka & Indian Coast Guard publications.
+# GOTCHAS:               Backend never places voice calls directly; it serves validated `tel:` / WhatsApp contact payloads.
+# TODO:                  1) Verify official Indian Coast Guard, Coastal Security Police (CSP Karnataka), and SDMA helpline numbers 2) Replace `TODO` entries.
