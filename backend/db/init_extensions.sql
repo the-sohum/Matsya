@@ -12,3 +12,7 @@
 -- DATA NOTES:            `alembic` migration `0001_initial_schema.py` must also execute `CREATE EXTENSION IF NOT EXISTS` idempotently for non-Docker DBs.
 -- GOTCHAS:               Docker entrypoint scripts only run when `pg_data` volume is empty.
 -- TODO:                  1) Add idempotent `CREATE EXTENSION IF NOT EXISTS postgis;` and `CREATE EXTENSION IF NOT EXISTS vector;` statements.
+
+CREATE EXTENSION IF NOT EXISTS postgis;
+CREATE EXTENSION IF NOT EXISTS vector;
+

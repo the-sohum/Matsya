@@ -19,3 +19,31 @@
 # GOTCHAS:               Use tab indentation (not spaces) for Makefile recipe lines; ensure `migrate` runs after DB healthcheck passes.
 # TODO:                  1) Define `.PHONY` targets `up`, `down`, `logs`, `migrate`, `seed`, `test`, `lint`, `openapi`
 #                        2) Ensure `up` waits cleanly or documents checking `logs` for Alembic completion.
+
+.PHONY: up down logs migrate seed test lint openapi
+
+up:
+	docker compose up --build -d
+	@echo "Stack started. Run 'make logs' to verify Alembic migrations and backend startup."
+
+down:
+	docker compose down
+
+logs:
+	docker compose logs -f backend
+
+migrate:
+	docker compose exec backend alembic upgrade head
+
+seed:
+	docker compose exec backend python -m scripts.seed_db
+
+test:
+	docker compose exec backend pytest
+
+lint:
+	docker compose exec backend ruff check .
+
+openapi:
+	docker compose exec backend python -m scripts.export_openapi
+
