@@ -32,6 +32,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+    Integer,
     String,
     UniqueConstraint,
     func,
@@ -219,7 +220,8 @@ class EmergencyContact(Base):
     opt_in_status: Mapped[str] = mapped_column(
         String(10), nullable=False, default=OptInStatus.PENDING.value, server_default=OptInStatus.PENDING.value
     )
-    opt_in_requested_at: Mapped[datetime] = mapped_column(_tz(), nullable=False, server_default=func.now())
+    # Empty until the opt-in message has actually been sent.
+    opt_in_requested_at: Mapped[datetime | None] = mapped_column(_tz(), nullable=True)
     opted_in_at: Mapped[datetime | None] = mapped_column(_tz(), nullable=True)
     created_at: Mapped[datetime] = mapped_column(_tz(), nullable=False, server_default=func.now())
 
@@ -279,6 +281,10 @@ class NumberChangeRequest(Base):
         server_default=NumberChangeStatus.PENDING.value,
     )
     expires_at: Mapped[datetime] = mapped_column(_tz(), nullable=False)
+    # Wrong code entries; the service cancels the request at its limit.
+    failed_attempts: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
 
     @validates("old_phone", "new_phone")
     def _validate_phone(self, _key: str, value: str) -> str:

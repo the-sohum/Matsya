@@ -180,6 +180,9 @@ def extract_inbound_messages(
 # --- Outbound builders ------------------------------------------------------
 # Character and count limits follow Meta's interactive message documentation.
 
+# Country code, optional "ENT" for parent IDs, then up to 128 characters.
+_USER_ID_PATTERN = r"^[A-Z]{2}\.(ENT\.)?[A-Za-z0-9]{1,128}$"
+
 
 class _OutboundModel(BaseModel):
     model_config = ConfigDict(
@@ -212,23 +215,35 @@ class InteractiveListSection(_OutboundModel):
         }
 
 
-def _envelope(to: str, msg_type: str, content: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "messaging_product": "whatsapp",
-        "recipient_type": "individual",
-        "to": to,
-        "type": msg_type,
-        msg_type: content,
-    }
-
-
 class _RecipientModel(_OutboundModel):
-    to: str
+    """Address by phone number (`to`), WhatsApp user ID, or both.
+
+    Meta uses the phone number when both are sent.
+    """
+
+    to: str | None = None
+    recipient_user_id: str | None = Field(default=None, pattern=_USER_ID_PATTERN)
 
     @model_validator(mode="after")
     def _valid_recipient(self) -> "_RecipientModel":
-        self.to = normalize_phone_number(self.to)
+        if self.to is not None:
+            self.to = normalize_phone_number(self.to)
+        elif self.recipient_user_id is None:
+            raise ValueError("Provide `to` or `recipient_user_id`.")
         return self
+
+    def _envelope(self, msg_type: str, content: dict[str, Any]) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "messaging_product": "whatsapp",
+            "recipient_type": "individual",
+        }
+        if self.to:
+            payload["to"] = self.to
+        if self.recipient_user_id:
+            payload["recipient"] = self.recipient_user_id
+        payload["type"] = msg_type
+        payload[msg_type] = content
+        return payload
 
 
 class ButtonMessagePayload(_RecipientModel):
@@ -252,7 +267,7 @@ class ButtonMessagePayload(_RecipientModel):
         }
         if self.footer:
             content["footer"] = {"text": self.footer}
-        return _envelope(self.to, "interactive", content)
+        return self._envelope("interactive", content)
 
 
 class ListMessagePayload(_RecipientModel):
@@ -281,7 +296,7 @@ class ListMessagePayload(_RecipientModel):
         }
         if self.footer:
             content["footer"] = {"text": self.footer}
-        return _envelope(self.to, "interactive", content)
+        return self._envelope("interactive", content)
 
 
 class TemplateMessagePayload(_RecipientModel):
@@ -307,4 +322,4 @@ class TemplateMessagePayload(_RecipientModel):
                     ],
                 }
             ]
-        return _envelope(self.to, "template", content)
+        return self._envelope("template", content)

@@ -27,6 +27,7 @@ from uuid import UUID
 from pydantic import (
     AfterValidator,
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
     StringConstraints,
@@ -65,12 +66,12 @@ DisplayName = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)
 ]
 FisherIdCode = Annotated[
-    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50)
 ]
-# Short language tag such as "en". Check supported languages in the service.
+# Must match `Language` in users/models.py.
 LanguageCode = Annotated[
-    str,
-    StringConstraints(strip_whitespace=True, to_lower=True, pattern=r"^[A-Za-z]{2,3}$"),
+    Literal["kn", "en", "hi"],
+    BeforeValidator(lambda v: v.strip().lower() if isinstance(v, str) else v),
 ]
 
 
@@ -175,7 +176,6 @@ class EmergencyContactOut(_OutputModel):
     id: UUID
     name: str
     phone_number: str
-    # TODO: replace `str` with the status enum from users/models.py.
-    opt_in_status: str
+    opt_in_status: Literal["PENDING", "ACTIVE", "DECLINED", "REVOKED"]
     opt_in_requested_at: datetime | None = None
     opted_in_at: datetime | None = None
