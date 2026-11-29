@@ -16,3 +16,166 @@
 # DATA NOTES:            Mask or validate E.164 phone numbers cleanly in Pydantic validators.
 # GOTCHAS:               `WebLoginStatusOut` only returns JWT tokens once `status == "VERIFIED"` and transitions the login code to `CONSUMED` so it cannot be replayed.
 # TODO:                  1) Define auth, profile, and emergency contact Pydantic schemas.
+
+"""Request and response schemas for the users module."""
+
+import re
+from datetime import datetime
+from typing import Annotated, Literal
+from uuid import UUID
+
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
+
+# E.164: "+", a non-zero first digit, at most 15 digits in total.
+_E164_PATTERN = re.compile(r"\+[1-9][0-9]{7,14}")
+_PHONE_SEPARATORS = re.compile(r"[\s\-().]")
+
+
+def normalize_phone_number(value: str) -> str:
+    """Remove common separators and require E.164 format.
+
+    The country code is never guessed: a wrong guess could send an SOS
+    message to a stranger.
+    """
+    cleaned = _PHONE_SEPARATORS.sub("", value)
+    if not _E164_PATTERN.fullmatch(cleaned):
+        raise ValueError(
+            "Phone number must include '+' and the country code (E.164 format)."
+        )
+    return cleaned
+
+
+def mask_phone_number(value: str) -> str:
+    """Hide all but the last four characters, for logs and non-owner views."""
+    if len(value) <= 4:
+        return "*" * len(value)
+    return "*" * (len(value) - 4) + value[-4:]
+
+
+PhoneNumber = Annotated[str, AfterValidator(normalize_phone_number)]
+DisplayName = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)
+]
+FisherIdCode = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)
+]
+# Short language tag such as "en". Check supported languages in the service.
+LanguageCode = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, to_lower=True, pattern=r"^[A-Za-z]{2,3}$"),
+]
+
+
+class _InputModel(BaseModel):
+    """Base for client payloads: reject unknown fields, keep input out of errors."""
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+
+class _OutputModel(BaseModel):
+    """Base for responses: can be built directly from ORM objects."""
+
+    model_config = ConfigDict(from_attributes=True, hide_input_in_errors=True)
+
+
+# --- Authentication ---------------------------------------------------------
+
+
+class WebLoginStartOut(_OutputModel):
+    login_id: UUID
+    code: str
+    whatsapp_deep_link: str
+    expires_at: datetime
+
+
+class WebLoginStatusOut(_OutputModel):
+    """Polling result for a WhatsApp web login.
+
+    The service must atomically mark the login code CONSUMED when it issues
+    tokens. This schema cannot prevent replay by itself.
+    """
+
+    status: Literal["PENDING", "VERIFIED", "EXPIRED"]
+    access_token: str | None = Field(default=None, repr=False)
+    refresh_token: str | None = Field(default=None, repr=False)
+    token_type: str = "bearer"
+
+    @model_validator(mode="after")
+    def _tokens_match_status(self) -> "WebLoginStatusOut":
+        if self.status == "VERIFIED":
+            if not self.access_token or not self.refresh_token:
+                raise ValueError("A VERIFIED login requires both tokens.")
+        elif self.access_token is not None or self.refresh_token is not None:
+            raise ValueError("Tokens are only allowed when status is VERIFIED.")
+        return self
+
+
+class RefreshTokenIn(_InputModel):
+    refresh_token: str = Field(min_length=1, repr=False)
+
+
+class TokenPairOut(_OutputModel):
+    access_token: str = Field(min_length=1, repr=False)
+    refresh_token: str = Field(min_length=1, repr=False)
+    token_type: str = "bearer"
+
+
+# --- Profile ----------------------------------------------------------------
+
+
+class UserProfileOut(_OutputModel):
+    id: UUID
+    phone_number: str
+    display_name: str | None = None
+    fisher_id_code: str | None = None
+    language: str
+    home_site_id: UUID | None = None
+    consent_phone_at: datetime | None = None
+    consent_location_at: datetime | None = None
+
+
+class UserProfileUpdateIn(_InputModel):
+    """Partial update. Apply with `model_dump(exclude_unset=True)`.
+
+    An omitted field is left unchanged. An explicit null clears the field,
+    except for `language`, which cannot be cleared.
+    """
+
+    display_name: DisplayName | None = None
+    fisher_id_code: FisherIdCode | None = None
+    language: LanguageCode | None = None
+    home_site_id: UUID | None = None
+
+    @field_validator("language", mode="before")
+    @classmethod
+    def _language_not_null(cls, value: object) -> object:
+        # Runs only when the client sends the field, not for the default.
+        if value is None:
+            raise ValueError("language cannot be null.")
+        return value
+
+
+# --- Emergency contacts -----------------------------------------------------
+
+
+class EmergencyContactCreateIn(_InputModel):
+    name: DisplayName
+    phone_number: PhoneNumber
+
+
+class EmergencyContactOut(_OutputModel):
+    id: UUID
+    name: str
+    phone_number: str
+    # TODO: replace `str` with the status enum from users/models.py.
+    opt_in_status: str
+    opt_in_requested_at: datetime | None = None
+    opted_in_at: datetime | None = None
