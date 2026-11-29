@@ -27,14 +27,13 @@
 #                          `lang` query param: use `build_status_etag(...)`.
 #                        - Returning a fresh `Response(304)` does NOT inherit headers set on the injected `response`;
 #                          use `not_modified_response(etag, max_age_s)`.
-#                        - `app.users.models.User` is imported lazily so this module imports cleanly before that
-#                          module exists and cannot create an import cycle.
+#                        - `main.py` must set `app.state.messaging` to a `MessagingProvider`.
 
 from __future__ import annotations
 
 import hashlib
 from datetime import datetime
-from typing import TYPE_CHECKING, Annotated
+from typing import Annotated
 from uuid import UUID
 
 from fastapi import Depends, Request, Response, Security, status
@@ -43,11 +42,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
 from app.core.database import get_db
-from app.core.exceptions import AuthenticationError, AuthorizationError
+from app.core.exceptions import (
+    AuthenticationError,
+    AuthorizationError,
+    ExternalProviderError,
+)
+from app.core.protocols import MessagingProvider
 from app.core.security import ACCESS_TOKEN_TYPE, decode_jwt_token, verify_admin_api_key
-
-if TYPE_CHECKING:
-    from app.users.models import User
+from app.users.models import User
 
 __all__ = [
     "get_settings",
@@ -59,6 +61,7 @@ __all__ = [
     "get_current_user",
     "get_optional_user",
     "require_admin_api_key",
+    "get_messaging",
     "compute_etag",
     "build_status_etag",
     "check_etag_not_modified",
@@ -87,15 +90,15 @@ async def _load_user_from_credentials(
     claims = decode_jwt_token(credentials.credentials, expected_type=ACCESS_TOKEN_TYPE)
     try:
         user_id = UUID(str(claims["sub"]))
-    except (KeyError, ValueError) as exc:
-        raise AuthenticationError("Invalid token subject.", code="INVALID_TOKEN") from exc
-
-    from app.users.models import User  # lazy import: see module GOTCHAS
+        issued_at = int(claims["iat"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise AuthenticationError("Invalid token claims.", code="INVALID_TOKEN") from exc
 
     user = await db.get(User, user_id)
-    # `is_active` is assumed on the User model; if the column is absent the user is treated as active.
-    if user is None or not getattr(user, "is_active", True):
+    if user is None or not user.is_active:
         raise AuthenticationError("User not found or inactive.", code="USER_INACTIVE")
+    if not user.accepts_token_issued_at(issued_at):
+        raise AuthenticationError("Token has been revoked.", code="TOKEN_REVOKED")
     return user
 
 
@@ -131,6 +134,17 @@ async def require_admin_api_key(
     """Guard admin routes with `X-Admin-API-Key`; raises 403 when missing or wrong."""
     if not verify_admin_api_key(x_admin_api_key, settings.ADMIN_API_KEY):
         raise AuthorizationError("Invalid or missing admin API key.", code="ADMIN_KEY_INVALID")
+
+
+# --------------------------------------------------------------------------------------
+# Providers
+# --------------------------------------------------------------------------------------
+def get_messaging(request: Request) -> MessagingProvider:
+    """The messaging client that main.py stored on `app.state.messaging`."""
+    provider = getattr(request.app.state, "messaging", None)
+    if provider is None:
+        raise ExternalProviderError("Messaging is not configured.", http_status=503)
+    return provider
 
 
 # --------------------------------------------------------------------------------------

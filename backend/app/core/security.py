@@ -86,7 +86,11 @@ def _encode_token(user_id: UUID, token_type: str, expires_delta: timedelta) -> s
 def create_access_token(user_id: UUID, expires_delta: timedelta | None = None) -> str:
     """Issue a short-lived access JWT (default lifetime: `ACCESS_TOKEN_EXPIRE_MINUTES`)."""
     settings = get_settings()
-    delta = expires_delta or timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
+    delta = (
+        timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
+        if expires_delta is None
+        else expires_delta
+    )
     return _encode_token(user_id, ACCESS_TOKEN_TYPE, delta)
 
 
@@ -95,11 +99,14 @@ def create_refresh_token(user_id: UUID) -> str:
     return _encode_token(user_id, REFRESH_TOKEN_TYPE, timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS))
 
 
-def decode_jwt_token(token: str, *, expected_type: str | None = None) -> dict[str, Any]:
+def decode_jwt_token(
+    token: str, *, expected_type: str | None = ACCESS_TOKEN_TYPE
+) -> dict[str, Any]:
     """Verify signature and expiry, and return the claims.
 
     Raises `AuthenticationError` for expired, malformed, tampered or wrong-type tokens.
-    Pass `expected_type="access"` / `"refresh"` to stop one token type being used as the other.
+    Only access tokens are accepted by default. Pass `expected_type="refresh"` for refresh tokens.
+    `None` skips the type check.
     """
     settings = get_settings()
     try:
@@ -107,7 +114,7 @@ def decode_jwt_token(token: str, *, expected_type: str | None = None) -> dict[st
             token,
             settings.JWT_SECRET,
             algorithms=[settings.JWT_ALGORITHM],
-            options={"require_exp": True, "require_sub": True},
+            options={"require_exp": True, "require_sub": True, "require_iat": True},
         )
     except ExpiredSignatureError as exc:
         raise AuthenticationError("Token has expired.", code="TOKEN_EXPIRED") from exc

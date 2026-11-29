@@ -17,6 +17,7 @@
 # TODO:                  1) Configure `NAMING_CONVENTION` and `Base` 2) Create async engine & session factory 3) Implement `get_db` and `check_db_health`.
 from __future__ import annotations
 
+import logging
 import uuid
 from collections.abc import AsyncGenerator
 from datetime import datetime
@@ -33,6 +34,8 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.orm import DeclarativeBase
 
 from app.core.config import get_settings
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "NAMING_CONVENTION",
@@ -69,6 +72,7 @@ settings = get_settings()
 engine: AsyncEngine = create_async_engine(
     settings.DATABASE_URL,
     echo=False,
+    hide_parameters=True,  # keep phone numbers and locations out of error logs
     pool_pre_ping=True,
 )
 
@@ -95,7 +99,8 @@ async def check_db_health() -> bool:
         async with engine.connect() as conn:
             await conn.execute(text("SELECT 1"))
         return True
-    except Exception:
+    except Exception as exc:
+        logger.warning("Database health check failed (%s)", type(exc).__name__)
         return False
 
 

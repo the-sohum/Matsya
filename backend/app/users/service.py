@@ -30,14 +30,14 @@
 
 ASSUMED INTERFACES (check these against the real files):
   core/security.py
-    hash_code(code: str) -> str      deterministic keyed hash (e.g. HMAC-SHA256)
-    create_access_token(subject: str) -> str
-    create_refresh_token(subject: str) -> str
+    hash_otp_code(code: str) -> str
+    create_access_token(user_id: UUID) -> str
+    create_refresh_token(user_id: UUID) -> str
   core/protocols.py
     MessagingProvider.send_template(to, template_name, language_code, body_parameters)
-      (async, raises on failure)
+      returning SendResult (a failure raises or sets accepted=False)
   core/config.py
-    settings.NUMBER_CHANGE_COOLING_OFF_H, settings.WHATSAPP_BUSINESS_NUMBER
+    get_settings() with NUMBER_CHANGE_COOLING_OFF_H, WHATSAPP_BUSINESS_NUMBER
   users/models.py
     User, EmergencyContact, NumberChangeRequest, WebsiteLoginCode with the
     columns used below. User.phone_number is UNIQUE; User.language has a default.
@@ -58,9 +58,14 @@ from sqlalchemy import or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import settings
+from app.core.config import get_settings
+from app.core.exceptions import ExternalProviderError
 from app.core.protocols import MessagingProvider
-from app.core.security import create_access_token, create_refresh_token, hash_code
+from app.core.security import (
+    create_access_token,
+    create_refresh_token,
+    hash_otp_code,
+)
 from app.users.models import (
     EmergencyContact,
     NumberChangeRequest,
@@ -111,8 +116,12 @@ async def _send_safely(
     parameters: list[str],
 ) -> bool:
     try:
-        await messaging.send_template(to, template, language, parameters)
-        return True
+        result = await messaging.send_template(to, template, language, parameters)
+        if not result.accepted:
+            logger.error(
+                "Template %s to %s was not accepted", template, mask_phone_number(to)
+            )
+        return result.accepted
     except Exception as exc:  # provider errors vary
         # The exception text may contain the code or number, so log only its type.
         logger.error(
@@ -334,8 +343,8 @@ class UserService:
             user_id=user.id,
             old_phone=old_phone,
             new_phone=new_phone,
-            old_code_hash=hash_code(old_code),
-            new_code_hash=hash_code(new_code),
+            old_code_hash=hash_otp_code(old_code),
+            new_code_hash=hash_otp_code(new_code),
             status="PENDING",
             failed_attempts=0,
             expires_at=_now() + NUMBER_CHANGE_CODE_TTL,
@@ -363,7 +372,7 @@ class UserService:
         """Confirm one side. The swap itself happens in
         finalize_due_number_changes, after the cooling-off period."""
         phone = normalize_phone_number(phone)
-        code_hash = hash_code(code.strip())
+        code_hash = hash_otp_code(code.strip())
         now = _now()
         requests = (
             await db.scalars(
@@ -392,7 +401,7 @@ class UserService:
             if both:
                 request.status = "COOLING_OFF"
                 request.cooling_off_until = now + timedelta(
-                    hours=settings.NUMBER_CHANGE_COOLING_OFF_H
+                    hours=get_settings().NUMBER_CHANGE_COOLING_OFF_H
                 )
             await db.commit()
             if both:
@@ -458,6 +467,8 @@ class UserService:
                 try:
                     async with db.begin_nested():
                         user.phone_number = request.new_phone
+                        # Sign out sessions opened under the old number.
+                        user.tokens_valid_after = _now()
                     swapped = True
                 except IntegrityError:
                     await db.refresh(user)
@@ -480,11 +491,16 @@ class UserService:
     # --- Web login ----------------------------------------------------------
 
     async def start_whatsapp_web_login(self, db: AsyncSession) -> WebLoginStartOut:
+        business_number = get_settings().WHATSAPP_BUSINESS_NUMBER
+        if not business_number:
+            raise ExternalProviderError(
+                "WhatsApp login is not configured.", http_status=503
+            )
         code = "".join(
             secrets.choice(_LOGIN_ALPHABET) for _ in range(_LOGIN_CODE_LENGTH)
         )
         login = WebsiteLoginCode(
-            code_hash=hash_code(code),
+            code_hash=hash_otp_code(code),
             status="PENDING",
             expires_at=_now() + WEB_LOGIN_TTL,
         )
@@ -492,7 +508,7 @@ class UserService:
         await db.commit()
         await db.refresh(login)
 
-        number = settings.WHATSAPP_BUSINESS_NUMBER.lstrip("+")
+        number = "".join(ch for ch in business_number if ch.isdigit())
         return WebLoginStartOut(
             login_id=login.id,
             code=code,
@@ -512,7 +528,7 @@ class UserService:
         login = await db.scalar(
             select(WebsiteLoginCode)
             .where(
-                WebsiteLoginCode.code_hash == hash_code(code.strip().upper()),
+                WebsiteLoginCode.code_hash == hash_otp_code(code.strip().upper()),
                 WebsiteLoginCode.status == "PENDING",
                 WebsiteLoginCode.expires_at > _now(),
             )
@@ -552,8 +568,8 @@ class UserService:
             # If token creation fails, nothing is committed.
             result = WebLoginStatusOut(
                 status="VERIFIED",
-                access_token=create_access_token(str(user_id)),
-                refresh_token=create_refresh_token(str(user_id)),
+                access_token=create_access_token(user_id),
+                refresh_token=create_refresh_token(user_id),
             )
             await db.commit()
             return result

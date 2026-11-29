@@ -83,9 +83,9 @@ class WhatsAppSession(Base):
     __table_args__ = (
         UniqueConstraint("phone_number", name="uq_whatsapp_sessions_phone_number"),
         UniqueConstraint("wa_user_id", name="uq_whatsapp_sessions_wa_user_id"),
-        CheckConstraint(_HAS_IDENTIFIER, name="ck_whatsapp_sessions_identifier"),
+        CheckConstraint(_HAS_IDENTIFIER, name="identifier"),
         CheckConstraint(
-            _in_check("state", SessionState), name="ck_whatsapp_sessions_state"
+            _in_check("state", SessionState), name="state"
         ),
     )
     # Fetch server-generated values on flush; lazy loading fails under asyncio.
@@ -135,9 +135,9 @@ class WhatsAppMessageLog(Base):
         ),
         CheckConstraint(
             _in_check("direction", MessageDirection),
-            name="ck_whatsapp_message_log_direction",
+            name="direction",
         ),
-        CheckConstraint(_HAS_IDENTIFIER, name="ck_whatsapp_message_log_identifier"),
+        CheckConstraint(_HAS_IDENTIFIER, name="identifier"),
     )
     __mapper_args__ = {"eager_defaults": True}
 

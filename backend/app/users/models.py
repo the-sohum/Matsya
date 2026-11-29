@@ -147,8 +147,8 @@ class User(Base):
     __tablename__ = "users"
     __table_args__ = (
         UniqueConstraint("phone_number", name="uq_users_phone_number"),
-        CheckConstraint(f"phone_number ~ '{_E164_PATTERN}'", name="ck_users_phone_e164"),
-        CheckConstraint(_in("language", Language), name="ck_users_language"),
+        CheckConstraint(f"phone_number ~ '{_E164_PATTERN}'", name="phone_e164"),
+        CheckConstraint(_in("language", Language), name="language"),
         # Unique when set; PostgreSQL allows many NULLs in a unique index.
         Index("uq_users_fisher_id_code", "fisher_id_code", unique=True),
     )
@@ -169,6 +169,8 @@ class User(Base):
     consent_phone_at: Mapped[datetime | None] = mapped_column(_tz(), nullable=True)
     consent_location_at: Mapped[datetime | None] = mapped_column(_tz(), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=text("true"))
+    # Tokens issued up to this time are rejected (logout, number change).
+    tokens_valid_after: Mapped[datetime | None] = mapped_column(_tz(), nullable=True)
     created_at: Mapped[datetime] = mapped_column(_tz(), nullable=False, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         _tz(), nullable=False, server_default=func.now(), onupdate=func.now()
@@ -182,6 +184,12 @@ class User(Base):
     @validates("phone_number")
     def _validate_phone(self, _key: str, value: str) -> str:
         return normalize_e164(value)
+
+    def accepts_token_issued_at(self, issued_at: int) -> bool:
+        """`issued_at` is the token's `iat` claim, in Unix seconds."""
+        if self.tokens_valid_after is None:
+            return True
+        return issued_at > int(self.tokens_valid_after.timestamp())
 
     def __repr__(self) -> str:
         return f"<User id={self.id} phone={_mask(self.phone_number)} lang={self.language}>"
@@ -199,12 +207,12 @@ class EmergencyContact(Base):
     __tablename__ = "emergency_contacts"
     __table_args__ = (
         UniqueConstraint("user_id", "phone_number", name="uq_emergency_contacts_user_phone"),
-        CheckConstraint(f"phone_number ~ '{_E164_PATTERN}'", name="ck_emergency_contacts_phone_e164"),
-        CheckConstraint(_in("opt_in_status", OptInStatus), name="ck_emergency_contacts_opt_in_status"),
+        CheckConstraint(f"phone_number ~ '{_E164_PATTERN}'", name="phone_e164"),
+        CheckConstraint(_in("opt_in_status", OptInStatus), name="opt_in_status"),
         # An ACTIVE contact must have a recorded opt-in time, so nobody is ACTIVE without consent.
         CheckConstraint(
             "opt_in_status <> 'ACTIVE' OR opted_in_at IS NOT NULL",
-            name="ck_emergency_contacts_active_has_opt_in_time",
+            name="active_has_opt_in_time",
         ),
         # Used to find pending contacts when a YES / NO reply arrives from their number.
         Index("ix_emergency_contacts_phone_status", "phone_number", "opt_in_status"),
@@ -245,13 +253,13 @@ class NumberChangeRequest(Base):
 
     __tablename__ = "number_change_requests"
     __table_args__ = (
-        CheckConstraint(f"old_phone ~ '{_E164_PATTERN}'", name="ck_number_change_old_phone_e164"),
-        CheckConstraint(f"new_phone ~ '{_E164_PATTERN}'", name="ck_number_change_new_phone_e164"),
-        CheckConstraint("old_phone <> new_phone", name="ck_number_change_phones_differ"),
-        CheckConstraint(_in("status", NumberChangeStatus), name="ck_number_change_status"),
+        CheckConstraint(f"old_phone ~ '{_E164_PATTERN}'", name="old_phone_e164"),
+        CheckConstraint(f"new_phone ~ '{_E164_PATTERN}'", name="new_phone_e164"),
+        CheckConstraint("old_phone <> new_phone", name="phones_differ"),
+        CheckConstraint(_in("status", NumberChangeStatus), name="status"),
         CheckConstraint(
             "status <> 'COOLING_OFF' OR cooling_off_until IS NOT NULL",
-            name="ck_number_change_cooling_off_has_end",
+            name="cooling_off_has_end",
         ),
         # Only one open request per user at a time.
         Index(
@@ -310,12 +318,12 @@ class WebsiteLoginCode(Base):
         UniqueConstraint("code_hash", name="uq_website_login_codes_code_hash"),
         CheckConstraint(
             f"phone_number IS NULL OR phone_number ~ '{_E164_PATTERN}'",
-            name="ck_website_login_codes_phone_e164",
+            name="phone_e164",
         ),
-        CheckConstraint(_in("status", LoginCodeStatus), name="ck_website_login_codes_status"),
+        CheckConstraint(_in("status", LoginCodeStatus), name="status"),
         CheckConstraint(
             "status NOT IN ('VERIFIED', 'CONSUMED') OR verified_at IS NOT NULL",
-            name="ck_website_login_codes_verified_has_time",
+            name="verified_has_time",
         ),
         # Supports the cleanup job that expires old codes.
         Index("ix_website_login_codes_status_expires", "status", "expires_at"),

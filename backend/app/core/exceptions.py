@@ -26,6 +26,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import uuid
 from collections.abc import Mapping
 from datetime import datetime
@@ -53,6 +54,7 @@ __all__ = [
 ]
 
 REQUEST_ID_HEADER = "X-Request-ID"
+_REQUEST_ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 
 # --------------------------------------------------------------------------------------
@@ -184,8 +186,9 @@ def build_error_payload(code: str, message: str, details: Mapping[str, Any] | No
 
 
 def _request_id(request: Request) -> str:
-    """Correlation id from the incoming header, or a fresh one."""
-    return request.headers.get(REQUEST_ID_HEADER) or uuid.uuid4().hex
+    """Correlation id from the incoming header if well formed, or a fresh one."""
+    supplied = request.headers.get(REQUEST_ID_HEADER, "")
+    return supplied if _REQUEST_ID_PATTERN.fullmatch(supplied) else uuid.uuid4().hex
 
 
 _HTTP_STATUS_CODES: dict[int, str] = {

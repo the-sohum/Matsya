@@ -30,9 +30,9 @@ from __future__ import annotations
 
 import json
 from functools import lru_cache
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
@@ -47,16 +47,17 @@ class Settings(BaseSettings):
         extra="ignore",
         env_ignore_empty=True,  # `KEY=` in .env is treated as unset (None / default)
         frozen=True,
+        hide_input_in_errors=True,  # startup errors must not print secrets
     )
 
     # --- Database ---
     DATABASE_URL: str
 
     # --- Security / Auth ---
-    JWT_SECRET: str
-    JWT_ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
-    ADMIN_API_KEY: str
+    JWT_SECRET: str = Field(min_length=32, repr=False)
+    JWT_ALGORITHM: Literal["HS256"] = "HS256"
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(default=60, gt=0)
+    ADMIN_API_KEY: str = Field(min_length=16, repr=False)
 
     # --- LLM & RAG ---
     ANTHROPIC_API_KEY: str | None = None
@@ -69,6 +70,8 @@ class Settings(BaseSettings):
     AUDIO_CACHE_DIR: str = "./data/audio_cache"
 
     # --- WhatsApp & SMS ---
+    # The bot's public number with country code, used in web login links.
+    WHATSAPP_BUSINESS_NUMBER: str | None = None
     WHATSAPP_TOKEN: str | None = None
     WHATSAPP_PHONE_NUMBER_ID: str | None = None
     WHATSAPP_VERIFY_TOKEN: str | None = None
@@ -84,10 +87,10 @@ class Settings(BaseSettings):
     MOSDAC_PASSWORD: str | None = None
 
     # --- Safety & Behaviour (no invented defaults for operational thresholds) ---
-    MAX_FORECAST_AGE_H: int
-    TRIP_GRACE_MINUTES: int
-    NUMBER_CHANGE_COOLING_OFF_H: int
-    DEFAULT_LANGUAGE: str = "kn"
+    MAX_FORECAST_AGE_H: int = Field(gt=0)
+    TRIP_GRACE_MINUTES: int = Field(ge=0)
+    NUMBER_CHANGE_COOLING_OFF_H: int = Field(gt=0)
+    DEFAULT_LANGUAGE: Literal["kn", "en", "hi"] = "kn"
     TZ: str = "Asia/Kolkata"
     # NoDecode stops pydantic-settings from forcing JSON parsing so CSV strings reach the validator.
     CORS_ORIGINS: Annotated[list[str], NoDecode] = ["http://localhost:3000"]
