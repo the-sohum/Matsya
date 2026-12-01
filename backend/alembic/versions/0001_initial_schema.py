@@ -1,49 +1,247 @@
-# FILE:                  backend/alembic/versions/0001_initial_schema.py
-# PURPOSE:               Initial Alembic migration creating PostGIS and pgvector extensions, all 31 application tables, spatial GIST indexes, vector index, and uniqueness constraints.
-# FEATURES:              Full database schema for F1-F26 across all 5 Hackathon Tracks
-# TECH:                  Alembic `op.*`, PostgreSQL UUID PKs, TIMESTAMPTZ, PostGIS `Geometry(..., srid=4326)` + GIST, pgvector `VECTOR(EMBEDDING_DIM)` + HNSW/IVFFlat.
-# CONTENTS TO IMPLEMENT:
-#   - Extension setup in `upgrade()`:
-#     * `op.execute("CREATE EXTENSION IF NOT EXISTS postgis;")`
-#     * `op.execute("CREATE EXTENSION IF NOT EXISTS vector;")`
-#   - All 31 tables with UUID PKs (`gen_random_uuid()`), `TIMESTAMPTZ` timestamps (`created_at`, `updated_at`), and FKs:
-#     1. `users` (phone_number unique, display_name, language, home_site_id, consent_phone_at, consent_location_at, is_active)
-#     2. `emergency_contacts` (user_id FK, name, phone_number, opt_in_status PENDING/ACTIVE/DECLINED/REVOKED, opt_in_requested_at, opted_in_at)
-#     3. `number_change_requests` (user_id FK, old_phone, new_phone, old_code_hash, new_code_hash, old_confirmed_at, new_confirmed_at, cooling_off_until, status, expires_at)
-#     4. `website_login_codes` (code_hash, user_id nullable FK, phone_number, status PENDING/VERIFIED/EXPIRED, expires_at, verified_at)
-#     5. `whatsapp_sessions` (phone_number unique, user_id nullable FK, state, context_jsonb, last_inbound_at)
-#     6. `whatsapp_message_log` (wa_message_id UNIQUE, direction, phone_number, message_type, payload_jsonb, received_at)
-#     7. `landing_sites` (code unique, name_en, name_kn, name_hi, district, exposure_factor, location Geometry(POINT, 4326) + GIST, hazard_radius_m, is_active)
-#     8. `forecasts` (site_id FK, source, is_official, slot_start, slot_end, wave_height_m, wave_period_s, wind_speed_ms, current_speed_ms, fetched_at, is_valid, anomaly_score)
-#     9. `status_cache` (site_id FK, slot_start, slot_end, risk_level GO/CAUTION/NO_GO/NO_DATA, reason_codes, source, is_official, last_updated, UNIQUE(site_id, slot_start))
-#    10. `site_ratings` (site_id FK, slot_start, rating Calm/Moderate/Rough, score, factors_jsonb, computed_at, UNIQUE(site_id, slot_start))
-#    11. `data_source_health` (source_name, checked_at, status HEALTHY/STALE/ANOMALOUS/ERROR, freshness_age_s, anomaly_flag, details_jsonb)
-#    12. `subscriptions` (user_id FK, site_id FK, channel WHATSAPP/SMS/PUSH, preferred_send_time_ist, is_active, UNIQUE active per (user_id, site_id, channel) partial index)
-#    13. `alert_log` (user_id FK, site_id FK, alert_type DAILY/URGENT/SOS/TRIP_OVERDUE, channel, template_name, status, idempotency_key UNIQUE, sent_at)
-#    14. `satellite_provenance` (satellite_name, sensor_name, product_id, parameter, pass_timestamp, spatial_resolution_m, processing_timestamp, cloud_cover_pct, source_url)
-#    15. `ocean_indicators` (site_id FK, provenance_id FK, sst_c, sst_anomaly_c, chl_a_mg_m3, chl_anomaly, observed_at, cloud_obscured)
-#    16. `ocean_fronts` (provenance_id FK, detected_at, method, strength, geom Geometry(MULTILINESTRING, 4326) + GIST)
-#    17. `fish_aggregation_zones` (site_id FK, provenance_id FK, centroid Geometry(POINT, 4326) + GIST, distance_km, bearing_deg, confidence LOW/MEDIUM/HIGH, index_score, valid_date)
-#    18. `pfz_advisories` (site_id nullable FK, source, is_official, bulletin_date, advisory_text, geom Geometry(GEOMETRY, 4326) + GIST, portal_url)
-#    19. `bloom_alerts` (site_id nullable FK, provenance_id FK, severity, cloud_obscured, notice_text, area_geom Geometry(POLYGON, 4326) + GIST, detected_at)
-#    20. `cyclones` (imd_id unique, name, category, status, advisory_text, is_official, issued_at, updated_at)
-#    21. `cyclone_track_points` (cyclone_id FK, point_time, category, wind_kt, position Geometry(POINT, 4326) + GIST, cone_geom Geometry(POLYGON, 4326) + GIST)
-#    22. `safe_locations` (name_en, name_kn, name_hi, location_type HARBOUR/LANDING_SITE/RELIEF_SHELTER, site_id nullable FK, geom Geometry(POINT, 4326) + GIST, facilities_jsonb, is_active)
-#    23. `restricted_zones` (name, zone_type, authority, geom Geometry(MULTIPOLYGON, 4326) + GIST, active_from, active_to, is_active)
-#    24. `helplines` (name_en, name_kn, name_hi, category, phone_number, whatsapp_number, display_order, is_official, is_active)
-#    25. `trips` (user_id FK, site_id nullable FK, started_at, expected_return_at, extended_until, checked_in_at, status ACTIVE/EXTENDED/SAFE/OVERDUE_REMINDED/ESCALATED, reminder_sent_at, escalated_at)
-#    26. `sos_events` (user_id FK, location Geometry(POINT, 4326) + GIST, status ACTIVE/CANCELLED/RESOLVED, triggered_at, cancelled_at, notified_contacts_count)
-#    27. `safe_route_requests` (user_id nullable FK, origin Geometry(POINT, 4326), target_safe_location_id FK, hazard_detected, route_geom Geometry(LINESTRING, 4326), distance_km, bearing_deg, requested_at)
-#    28. `rag_documents` (title, source_org, doc_type, language, source_url, published_at, indexed_at, content_hash UNIQUE)
-#    29. `rag_chunks` (document_id FK, chunk_index, content, language, embedding VECTOR(EMBEDDING_DIM) + HNSW/IVFFlat cosine index)
-#    30. `chat_sessions` (user_id nullable FK, channel WEB/WHATSAPP, language, started_at)
-#    31. `chat_messages` (session_id FK, role USER/ASSISTANT, content, intent, citations_jsonb, audio_path, created_at)
-#   - `downgrade()` dropping tables in reverse dependency order
-# INPUTS:                `EMBEDDING_DIM` from runtime config/env during migration execution.
-# OUTPUTS:               Full relational, spatial, and vector database schema.
-# CONNECTS TO:           backend/alembic/env.py, backend/db/init_extensions.sql, all `*/models.py` files.
-# DATA NOTES:            All geometries use SRID 4326 (lon, lat order in PostGIS); all timestamps use TIMESTAMPTZ.
-# GOTCHAS:               Read `EMBEDDING_DIM` carefully so `rag_chunks.embedding` matches `sentence-transformers` output dimension (TODO: confirm dimension).
-# TODO:                  1) Execute `CREATE EXTENSION IF NOT EXISTS postgis;` and `CREATE EXTENSION IF NOT EXISTS vector;` first
-#                        2) Create all 31 tables with UUID PKs, TIMESTAMPTZ, FKs, and partial unique index on active `subscriptions`
-#                        3) Create GIST spatial indexes on all geometry columns and HNSW/IVFFlat index on `rag_chunks.embedding`.
+"""Initial schema migration for Fisherman App.
+
+Creates the ``postgis`` and ``vector`` extensions and defines the tables that
+are currently implemented in ``app.users.models`` and ``app.whatsapp.models``.
+"""
+
+import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.sql import func, text
+
+from alembic import op
+
+revision = "0001_initial_schema"
+down_revision = None
+branch_labels = None
+depends_on = None
+
+
+def upgrade() -> None:
+    op.execute("CREATE EXTENSION IF NOT EXISTS postgis")
+    op.execute("CREATE EXTENSION IF NOT EXISTS vector")
+
+    op.create_table(
+        "users",
+        sa.Column(
+            "id",
+            postgresql.UUID(as_uuid=True),
+            primary_key=True,
+            server_default=sa.text("gen_random_uuid()"),
+        ),
+        sa.Column("phone_number", sa.String(16), nullable=False),
+        sa.Column("display_name", sa.String(100), nullable=True),
+        sa.Column("fisher_id_code", sa.String(50), nullable=True),
+        sa.Column("language", sa.String(2), nullable=False, server_default=text("'kn'")),
+        sa.Column("home_site_id", postgresql.UUID(as_uuid=True), nullable=True),
+        sa.Column("consent_phone_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("consent_location_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("is_active", sa.Boolean, nullable=False, server_default=text("true")),
+        sa.Column("tokens_valid_after", sa.DateTime(timezone=True), nullable=True),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=func.now(),
+        ),
+        sa.Column(
+            "updated_at",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=func.now(),
+        ),
+        sa.UniqueConstraint("phone_number", name="uq_users_phone_number"),
+        sa.CheckConstraint("phone_number ~ '^\\+[1-9][0-9]{7,14}$'", name="phone_e164"),
+        sa.CheckConstraint("language IN ('kn', 'en', 'hi')", name="language"),
+        sa.Index("uq_users_fisher_id_code", "fisher_id_code", unique=True),
+        sa.Index("ix_users_home_site_id", "home_site_id"),
+        # ForeignKey to landing_sites omitted until advisory models are merged.
+    )
+
+    op.create_table(
+        "emergency_contacts",
+        sa.Column(
+            "id",
+            postgresql.UUID(as_uuid=True),
+            primary_key=True,
+            server_default=sa.text("gen_random_uuid()"),
+        ),
+        sa.Column("user_id", postgresql.UUID(as_uuid=True), nullable=False),
+        sa.Column("name", sa.String(100), nullable=False),
+        sa.Column("phone_number", sa.String(16), nullable=False),
+        sa.Column(
+            "opt_in_status",
+            sa.String(10),
+            nullable=False,
+            server_default=text("'PENDING'"),
+        ),
+        sa.Column("opt_in_requested_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("opted_in_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=func.now(),
+        ),
+        sa.UniqueConstraint("user_id", "phone_number", name="uq_emergency_contacts_user_phone"),
+        sa.CheckConstraint("phone_number ~ '^\\+[1-9][0-9]{7,14}$'", name="phone_e164"),
+        sa.CheckConstraint(
+            "opt_in_status IN ('PENDING', 'ACTIVE', 'DECLINED', 'REVOKED')",
+            name="opt_in_status",
+        ),
+        sa.CheckConstraint(
+            "opt_in_status <> 'ACTIVE' OR opted_in_at IS NOT NULL",
+            name="active_has_opt_in_time",
+        ),
+        sa.Index("ix_emergency_contacts_phone_status", "phone_number", "opt_in_status"),
+        sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="CASCADE"),
+    )
+
+    op.create_table(
+        "number_change_requests",
+        sa.Column(
+            "id",
+            postgresql.UUID(as_uuid=True),
+            primary_key=True,
+            server_default=sa.text("gen_random_uuid()"),
+        ),
+        sa.Column("user_id", postgresql.UUID(as_uuid=True), nullable=False),
+        sa.Column("old_phone", sa.String(16), nullable=False),
+        sa.Column("new_phone", sa.String(16), nullable=False),
+        sa.Column("old_code_hash", sa.String(128), nullable=False),
+        sa.Column("new_code_hash", sa.String(128), nullable=False),
+        sa.Column("old_confirmed_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("new_confirmed_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("cooling_off_until", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("status", sa.String(12), nullable=False, server_default=text("'PENDING'")),
+        sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("failed_attempts", sa.Integer, nullable=False, server_default=text("0")),
+        sa.CheckConstraint("old_phone ~ '^\\+[1-9][0-9]{7,14}$'", name="old_phone_e164"),
+        sa.CheckConstraint("new_phone ~ '^\\+[1-9][0-9]{7,14}$'", name="new_phone_e164"),
+        sa.CheckConstraint("old_phone <> new_phone", name="phones_differ"),
+        sa.CheckConstraint(
+            "status IN ('PENDING', 'COOLING_OFF', 'COMPLETED', 'CANCELLED', 'EXPIRED')",
+            name="status",
+        ),
+        sa.CheckConstraint(
+            "status <> 'COOLING_OFF' OR cooling_off_until IS NOT NULL",
+            name="cooling_off_has_end",
+        ),
+        sa.Index(
+            "uq_number_change_one_open_per_user",
+            "user_id",
+            unique=True,
+            postgresql_where=text("status IN ('PENDING', 'COOLING_OFF')"),
+        ),
+        sa.Index("ix_number_change_new_phone", "new_phone"),
+        sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="CASCADE"),
+    )
+
+    op.create_table(
+        "website_login_codes",
+        sa.Column(
+            "id",
+            postgresql.UUID(as_uuid=True),
+            primary_key=True,
+            server_default=sa.text("gen_random_uuid()"),
+        ),
+        sa.Column("code_hash", sa.String(128), nullable=False),
+        sa.Column("user_id", postgresql.UUID(as_uuid=True), nullable=True),
+        sa.Column("phone_number", sa.String(16), nullable=True),
+        sa.Column("status", sa.String(10), nullable=False, server_default=text("'PENDING'")),
+        sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("verified_at", sa.DateTime(timezone=True), nullable=True),
+        sa.UniqueConstraint("code_hash", name="uq_website_login_codes_code_hash"),
+        sa.CheckConstraint(
+            "phone_number IS NULL OR phone_number ~ '^\\+[1-9][0-9]{7,14}$'",
+            name="phone_e164",
+        ),
+        sa.CheckConstraint(
+            "status IN ('PENDING', 'VERIFIED', 'EXPIRED', 'CONSUMED')",
+            name="status",
+        ),
+        sa.CheckConstraint(
+            "status NOT IN ('VERIFIED', 'CONSUMED') OR verified_at IS NOT NULL",
+            name="verified_has_time",
+        ),
+        sa.Index("ix_website_login_codes_status_expires", "status", "expires_at"),
+        sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="SET NULL"),
+    )
+
+    op.create_table(
+        "whatsapp_sessions",
+        sa.Column(
+            "id",
+            postgresql.UUID(as_uuid=True),
+            primary_key=True,
+            server_default=sa.text("gen_random_uuid()"),
+        ),
+        sa.Column("phone_number", sa.String(16), nullable=True),
+        sa.Column("wa_user_id", sa.String(150), nullable=True),
+        sa.Column("user_id", postgresql.UUID(as_uuid=True), nullable=True),
+        sa.Column("state", sa.String(32), nullable=False, server_default=text("'NEW_USER'")),
+        sa.Column(
+            "context_jsonb",
+            postgresql.JSONB,
+            nullable=False,
+            server_default=text("'{}'::jsonb"),
+        ),
+        sa.Column("last_inbound_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column(
+            "updated_at",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=func.now(),
+        ),
+        sa.UniqueConstraint("phone_number", name="uq_whatsapp_sessions_phone_number"),
+        sa.UniqueConstraint("wa_user_id", name="uq_whatsapp_sessions_wa_user_id"),
+        sa.CheckConstraint(
+            "phone_number IS NOT NULL OR wa_user_id IS NOT NULL",
+            name="identifier",
+        ),
+        sa.CheckConstraint(
+            "state IN ('NEW_USER','IDLE_MENU','SAFETY_QA','SOS_MENU',"
+            "'AWAITING_SAFE_ROUTE_PIN','ACCOUNT_MENU','NUMBER_CHANGE_2FA','WEB_LOGIN_CODE')",
+            name="state",
+        ),
+        sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="SET NULL"),
+        sa.Index("ix_whatsapp_sessions_user", "user_id"),
+    )
+
+    op.create_table(
+        "whatsapp_message_log",
+        sa.Column(
+            "id",
+            postgresql.UUID(as_uuid=True),
+            primary_key=True,
+            server_default=sa.text("gen_random_uuid()"),
+        ),
+        sa.Column("wa_message_id", sa.String(255), nullable=False),
+        sa.Column("direction", sa.String(8), nullable=False),
+        sa.Column("phone_number", sa.String(16), nullable=True),
+        sa.Column("wa_user_id", sa.String(150), nullable=True),
+        sa.Column("message_type", sa.String(32), nullable=False),
+        sa.Column("payload_jsonb", postgresql.JSONB, nullable=False),
+        sa.Column(
+            "received_at",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=func.now(),
+        ),
+        sa.UniqueConstraint("wa_message_id", name="uq_whatsapp_message_log_wa_message_id"),
+        sa.CheckConstraint("direction IN ('INBOUND','OUTBOUND')", name="direction"),
+        sa.CheckConstraint(
+            "phone_number IS NOT NULL OR wa_user_id IS NOT NULL",
+            name="identifier",
+        ),
+        sa.Index("ix_whatsapp_message_log_phone", "phone_number"),
+        sa.Index("ix_whatsapp_message_log_user", "wa_user_id"),
+    )
+
+
+def downgrade() -> None:
+    op.drop_table("whatsapp_message_log")
+    op.drop_table("whatsapp_sessions")
+    op.drop_table("website_login_codes")
+    op.drop_table("number_change_requests")
+    op.drop_table("emergency_contacts")
+    op.drop_table("users")
