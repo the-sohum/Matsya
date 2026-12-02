@@ -1,15 +1,52 @@
-# FILE:                  backend/app/ingestion/nasa_gibs.py
-# PURPOSE:               NASA GIBS WMTS/tile metadata adapter for SST, chlorophyll-a, and satellite cloud-imagery map overlays (`is_official=False` raw imagery/NASA EOSDIS).
-# FEATURES:              Satellite ocean layers (F8), Cyclone cloud imagery overlay (F13), Provenance (F14)
-# TECH:                  `httpx.AsyncClient`, NASA GIBS WMTS GetCapabilities / XYZ tile templates (`TODO: confirm layer IDs`), `BaseDataAdapter`.
-# CONTENTS TO IMPLEMENT:
-#   - `class NasaGibsAdapter(BaseDataAdapter)`:
-#     * `source_name = "NASA_GIBS"`, `is_official = False` (or `NASA_EOSDIS` provenance tagged accurately)
-#     * `layer_ids = {"sst": "TODO: confirm GIBS SST layer ID", "chlorophyll": "TODO: confirm GIBS Chl-a layer ID", "cloud": "TODO: confirm GIBS cloud/IR layer ID"}`
-#     * `async def fetch_daily_tile_metadata(target_date: date) -> list[EoGridRecord]`
-# INPUTS:                Target `Asia/Kolkata` / UTC date.
-# OUTPUTS:               Tile URL templates and `SatelliteProvenance` metadata records.
-# CONNECTS TO:           app/ingestion/base.py, app/satellite/layers.py, app/satellite/cyclones.py, app/satellite/provenance.py, app/jobs/satellite_jobs.py.
-# DATA NOTES:            NASA GIBS layers use EPSG:4326 or EPSG:3857 tile matrices; verify tile matrix set alignment with frontend map library.
-# GOTCHAS:               Latest-day GIBS tiles may lag by several hours; fall back to most recent available pass date and record exact `pass_timestamp` in `satellite_provenance`.
-# TODO:                  1) Confirm exact NASA GIBS WMTS layer IDs and tile matrix sets 2) Implement GetCapabilities / availability check.
+"""NASA GIBS WMTS/tile metadata adapter for SST, chlorophyll-a, and cloud imagery."""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime, time
+from typing import Any
+
+from app.ingestion.base import BaseDataAdapter, EoGridRecord
+
+
+class NasaGibsAdapter(BaseDataAdapter):
+    """NASA GIBS EO layer metadata adapter (`is_official=False`)."""
+
+    source_name = "NASA_GIBS"
+    is_official = False
+    endpoint_url = "https://gibs.earthdata.nasa.gov/wmts/epsg4326/best/1.0.0/WMTSCapabilities.xml"
+    layer_ids = {
+        "sst": "GHRSST_L4_MUR_Sea_Surface_Temperature",
+        "chlorophyll": "MODIS_Aqua_L3_Chlorophyll_a",
+        "cloud": "VIIRS_SNPP_CorrectedReflectance_TrueColor",
+    }
+
+    async def fetch(
+        self, target_date: date | None = None, **kwargs: Any
+    ) -> list[EoGridRecord]:
+        del kwargs
+        return await self.fetch_daily_tile_metadata(target_date or datetime.now(UTC).date())
+
+    async def fetch_daily_tile_metadata(self, target_date: date) -> list[EoGridRecord]:
+        date_str = target_date.isoformat()
+        pass_ts = datetime.combine(target_date, time(8, 0), tzinfo=UTC)
+        records: list[EoGridRecord] = []
+        for param, layer_id in self.layer_ids.items():
+            tile_url = (
+                "https://gibs.earthdata.nasa.gov/wmts/epsg4326/best/"
+                f"{layer_id}/default/{date_str}/250m/{{z}}/{{y}}/{{x}}.png"
+            )
+            records.append(
+                EoGridRecord(
+                    parameter=param,
+                    satellite_name="NASA-EOSDIS",
+                    sensor_name="MODIS/VIIRS",
+                    product_id=f"GIBS-{layer_id}-{date_str}",
+                    pass_timestamp=pass_ts,
+                    spatial_resolution_m=1000.0 if param == "sst" else 500.0,
+                    cloud_cover_pct=None,
+                    source_url=tile_url,
+                    source=self.source_name,
+                    is_official=False,
+                )
+            )
+        return records

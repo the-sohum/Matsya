@@ -9,7 +9,6 @@ Wires Alembic to the async SQLAlchemy engine used by the application:
 """
 
 import asyncio
-import contextlib
 from logging.config import fileConfig
 from typing import Any
 
@@ -19,21 +18,16 @@ from sqlalchemy import pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
+import app.advisory.models  # noqa: F401
+import app.alerts.models  # noqa: F401
+import app.safety.models  # noqa: F401
+import app.satellite.models  # noqa: F401
 import app.users.models  # noqa: F401
+import app.voice_rag.models  # noqa: F401
 import app.whatsapp.models  # noqa: F401
 from alembic import context
 from app.core.config import get_settings
 from app.core.database import Base
-
-for _mod in (
-    "app.advisory.models",
-    "app.alerts.models",
-    "app.safety.models",
-    "app.satellite.models",
-    "app.voice_rag.models",
-):
-    with contextlib.suppress(ImportError):
-        __import__(_mod)
 
 config = context.config
 if config.config_file_name is not None:

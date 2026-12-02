@@ -1,19 +1,317 @@
-# FILE:                  backend/app/satellite/models.py
-# PURPOSE:               SQLAlchemy 2.0 async ORM models for satellite provenance, ocean indicators, fronts, fish aggregation zones, PFZ advisories, blooms, and cyclones.
-# FEATURES:              Satellite layers (F8), Fronts (F9), Fish index (F10), PFZ (F11), Cyclones (F13), Provenance (F14), Bloom watch (F15)
-# TECH:                  SQLAlchemy 2.0, PostgreSQL `UUID`, `TIMESTAMPTZ`, `JSONB`, GeoAlchemy2 `Geometry(..., srid=4326)` with GIST spatial indexes.
-# CONTENTS TO IMPLEMENT:
-#   - `SatelliteProvenance` (`satellite_provenance`): `id`, `satellite_name`, `sensor_name`, `product_id`, `parameter`, `pass_timestamp`, `spatial_resolution_m`, `processing_timestamp`, `cloud_cover_pct`, `source_url`
-#   - `OceanIndicator` (`ocean_indicators`): `id`, `site_id` FK(`landing_sites.id`), `provenance_id` FK, `sst_c`, `sst_anomaly_c`, `chl_a_mg_m3`, `chl_anomaly`, `observed_at`, `cloud_obscured`
-#   - `OceanFront` (`ocean_fronts`): `id`, `provenance_id` FK, `detected_at`, `method`, `strength`, `geom` Geometry(MULTILINESTRING, 4326)
-#   - `FishAggregationZone` (`fish_aggregation_zones`): `id`, `site_id` FK, `provenance_id` FK, `centroid` Geometry(POINT, 4326), `distance_km`, `bearing_deg`, `confidence` (`LOW`/`MEDIUM`/`HIGH`), `index_score`, `valid_date`
-#   - `PfzAdvisory` (`pfz_advisories`): `id`, `site_id` nullable FK, `source`, `is_official`, `bulletin_date`, `advisory_text`, `geom` Geometry(GEOMETRY, 4326), `portal_url`
-#   - `BloomAlert` (`bloom_alerts`): `id`, `site_id` nullable FK, `provenance_id` FK, `severity`, `cloud_obscured`, `notice_text`, `area_geom` Geometry(POLYGON, 4326), `detected_at`
-#   - `Cyclone` (`cyclones`): `id`, `imd_id` unique, `name`, `category`, `status`, `advisory_text`, `is_official`, `issued_at`, `updated_at`
-#   - `CycloneTrackPoint` (`cyclone_track_points`): `id`, `cyclone_id` FK, `point_time`, `category`, `wind_kt`, `position` Geometry(POINT, 4326), `cone_geom` Geometry(POLYGON, 4326)
-# INPUTS:                Imported by `alembic/env.py` and Track 2 services/jobs.
-# OUTPUTS:               Spatial and relational ORM persistence for all EO features.
-# CONNECTS TO:           app/core/database.py, app/advisory/models.py (`landing_sites`), app/satellite/*.py.
-# DATA NOTES:            All geometries use `SRID 4326` (longitude first, latitude second); all timestamps use `TIMESTAMPTZ`.
-# GOTCHAS:               Use `Geometry('GEOMETRY', srid=4326)` for `pfz_advisories.geom` since official PFZ bulletins may be points, lines, or polygons.
-# TODO:                  1) Define all 8 SQLAlchemy 2.0 ORM classes with GIST spatial indexes and provenance foreign keys.
+"""SQLAlchemy 2.0 async ORM models for Earth Observation and cyclone tracking."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import date, datetime
+from enum import StrEnum
+from typing import Any
+
+from geoalchemy2 import Geometry
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    Date,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+    text,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.core.database import Base
+
+__all__ = [
+    "ConfidenceLevel",
+    "HazardType",
+    "SatelliteProvenance",
+    "OceanIndicator",
+    "OceanFront",
+    "FishAggregationZone",
+    "PfzAdvisory",
+    "BloomAlert",
+    "Cyclone",
+    "CycloneTrackPoint",
+    "HazardDetection",
+]
+
+
+class ConfidenceLevel(StrEnum):
+    LOW = "LOW"
+    MEDIUM = "MEDIUM"
+    HIGH = "HIGH"
+
+
+class HazardType(StrEnum):
+    OIL_SPILL = "OIL_SPILL"
+    VESSEL_ANOMALY = "VESSEL_ANOMALY"
+    DEBRIS = "DEBRIS"
+    OTHER = "OTHER"
+
+
+def _in_check(column: str, enum_cls: type[StrEnum]) -> str:
+    allowed = ", ".join(f"'{member.value}'" for member in enum_cls)
+    return f"{column} IN ({allowed})"
+
+
+class SatelliteProvenance(Base):
+    """Satellite pass and sensor provenance metadata for EO products."""
+
+    __tablename__ = "satellite_provenance"
+    __table_args__ = (
+        UniqueConstraint("product_id", name="uq_satellite_provenance_product_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    satellite_name: Mapped[str] = mapped_column(String(64), nullable=False)
+    sensor_name: Mapped[str] = mapped_column(String(64), nullable=False)
+    product_id: Mapped[str] = mapped_column(String(160), nullable=False)
+    parameter: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    pass_timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    spatial_resolution_m: Mapped[float | None] = mapped_column(Float, nullable=True)
+    processing_timestamp: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    cloud_cover_pct: Mapped[float | None] = mapped_column(Float, nullable=True)
+    source_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
+
+
+class OceanIndicator(Base):
+    """Per-site Sea Surface Temperature (SST) and Chlorophyll-a anomalies."""
+
+    __tablename__ = "ocean_indicators"
+    __table_args__ = (
+        Index("ix_ocean_indicators_site_observed", "site_id", "observed_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    site_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("landing_sites.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    provenance_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("satellite_provenance.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    sst_c: Mapped[float | None] = mapped_column(Float, nullable=True)
+    sst_anomaly_c: Mapped[float | None] = mapped_column(Float, nullable=True)
+    chl_a_mg_m3: Mapped[float | None] = mapped_column(Float, nullable=True)
+    chl_anomaly: Mapped[float | None] = mapped_column(Float, nullable=True)
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    cloud_obscured: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+
+    provenance: Mapped[SatelliteProvenance] = relationship()
+
+
+class OceanFront(Base):
+    """Detected SST / Chlorophyll thermal or productivity fronts."""
+
+    __tablename__ = "ocean_fronts"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    provenance_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("satellite_provenance.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    detected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    method: Mapped[str] = mapped_column(String(64), nullable=False)
+    strength: Mapped[float | None] = mapped_column(Float, nullable=True)
+    geom: Mapped[Any] = mapped_column(
+        Geometry("MULTILINESTRING", srid=4326), nullable=False
+    )
+
+    provenance: Mapped[SatelliteProvenance] = relationship()
+
+
+class FishAggregationZone(Base):
+    """Heuristic satellite-derived potential fish aggregation zone hints."""
+
+    __tablename__ = "fish_aggregation_zones"
+    __table_args__ = (
+        CheckConstraint(_in_check("confidence", ConfidenceLevel), name="confidence"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    site_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("landing_sites.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    provenance_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("satellite_provenance.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    centroid: Mapped[Any] = mapped_column(Geometry("POINT", srid=4326), nullable=False)
+    distance_km: Mapped[float] = mapped_column(Float, nullable=False)
+    bearing_deg: Mapped[float] = mapped_column(Float, nullable=False)
+    confidence: Mapped[str] = mapped_column(String(16), nullable=False)
+    index_score: Mapped[float] = mapped_column(Float, nullable=False)
+    valid_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+
+    provenance: Mapped[SatelliteProvenance] = relationship()
+
+
+class PfzAdvisory(Base):
+    """Official or ingested Potential Fishing Zone (PFZ) bulletin geometry."""
+
+    __tablename__ = "pfz_advisories"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    site_id: Mapped[uuid.UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("landing_sites.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    source: Mapped[str] = mapped_column(String(64), nullable=False)
+    is_official: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    bulletin_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    advisory_text: Mapped[str] = mapped_column(Text, nullable=False)
+    geom: Mapped[Any | None] = mapped_column(
+        Geometry("GEOMETRY", srid=4326), nullable=True
+    )
+    portal_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
+
+
+class BloomAlert(Base):
+    """Satellite algal bloom watch notice (informational only)."""
+
+    __tablename__ = "bloom_alerts"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    site_id: Mapped[uuid.UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("landing_sites.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    provenance_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("satellite_provenance.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    severity: Mapped[str] = mapped_column(String(16), nullable=False)
+    cloud_obscured: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    notice_text: Mapped[str] = mapped_column(Text, nullable=False)
+    area_geom: Mapped[Any | None] = mapped_column(
+        Geometry("POLYGON", srid=4326), nullable=True
+    )
+    detected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    provenance: Mapped[SatelliteProvenance] = relationship()
+
+
+class Cyclone(Base):
+    """Official IMD cyclone bulletin and lifecycle record."""
+
+    __tablename__ = "cyclones"
+    __table_args__ = (UniqueConstraint("imd_id", name="uq_cyclones_imd_id"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    imd_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    category: Mapped[str] = mapped_column(String(40), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    advisory_text: Mapped[str] = mapped_column(Text, nullable=False)
+    is_official: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+    track_points: Mapped[list[CycloneTrackPoint]] = relationship(
+        back_populates="cyclone", cascade="all, delete-orphan", passive_deletes=True
+    )
+
+
+class CycloneTrackPoint(Base):
+    """Individual observed or forecast cyclone track point and cone of uncertainty."""
+
+    __tablename__ = "cyclone_track_points"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    cyclone_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("cyclones.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    point_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    category: Mapped[str] = mapped_column(String(40), nullable=False)
+    wind_kt: Mapped[float | None] = mapped_column(Float, nullable=True)
+    position: Mapped[Any] = mapped_column(Geometry("POINT", srid=4326), nullable=False)
+    cone_geom: Mapped[Any | None] = mapped_column(
+        Geometry("POLYGON", srid=4326), nullable=True
+    )
+
+    cyclone: Mapped[Cyclone] = relationship(back_populates="track_points")
+
+
+class HazardDetection(Base):
+    """SAR/optical oil-spill or anomalous vessel hazard detection."""
+
+    __tablename__ = "eo_hazard_detections"
+    __table_args__ = (
+        CheckConstraint(_in_check("hazard_type", HazardType), name="hazard_type"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    provenance_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("satellite_provenance.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    hazard_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    confidence_score: Mapped[float] = mapped_column(Float, nullable=False)
+    sensor_source: Mapped[str] = mapped_column(String(64), nullable=False)
+    geom: Mapped[Any] = mapped_column(Geometry("GEOMETRY", srid=4326), nullable=False)
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    metadata_jsonb: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+    )
+
+    provenance: Mapped[SatelliteProvenance] = relationship()

@@ -1,19 +1,144 @@
-# FILE:                  backend/app/satellite/schemas.py
-# PURPOSE:               Pydantic v2 response schemas for EO raster/GeoJSON layers, ocean indicators, fronts, fish zones, PFZ, blooms, cyclones, and provenance.
-# FEATURES:              Satellite layers (F8), Fronts (F9), Fish index (F10), PFZ (F11), Cyclones (F13), Provenance (F14), Bloom watch (F15)
-# TECH:                  Pydantic v2 (`BaseModel`), GeoJSON Feature / FeatureCollection structures.
-# CONTENTS TO IMPLEMENT:
-#   - `SatelliteProvenanceOut`: `satellite_name`, `sensor_name`, `product_id`, `parameter`, `pass_timestamp`, `spatial_resolution_m`, `processing_timestamp`, `cloud_cover_pct`, `source_url`
-#   - `LayerMetadataOut`: `parameter` (`sst`/`chlorophyll`/`cloud`), `tile_url_template`, `geojson_available`, `provenance: SatelliteProvenanceOut`
-#   - `OceanIndicatorOut`: `site_id`, `sst_c`, `sst_anomaly_c`, `chl_a_mg_m3`, `chl_anomaly`, `cloud_obscured`, `observed_at`, `provenance`
-#   - `GeoJsonFeatureCollectionOut`: generic RFC 7946 FeatureCollection with `properties` carrying copy-rule labels (`"front detected"`, `"possible bloom detected by satellite"`, `"no clear pass"`)
-#   - `FishAggregationZoneOut`: `centroid_lat`, `centroid_lon`, `distance_km`, `bearing_deg`, `confidence`, `index_score`, `is_official=False`, `disclaimer` (never catch guarantee)
-#   - `PfzResponseOut`: `available: bool`, `advisories: list[...]`, `official_portal_note: str`, `source`
-#   - `BloomAlertOut`: `severity`, `cloud_obscured`, `copy_label` (`"possible bloom detected by satellite"` or `"no clear pass"`), `source`, `pass_timestamp`, `cloud_cover_caveat`, `never_alters_risk_status=True`
-#   - `CycloneOut`: `imd_id`, `name`, `category`, `status`, `advisory_text`, `is_official`, `track_geojson`, `cloud_overlay_url`, `issued_at`
-# INPUTS:                Track 2 ORM models and GeoJSON geometries.
-# OUTPUTS:               Typed REST and OpenAPI schemas enforcing mandatory copy rules and provenance.
-# CONNECTS TO:           app/satellite/router.py, app/satellite/*.py.
-# DATA NOTES:            GeoJSON coordinates MUST be `[lon, lat]` (`SRID 4326`).
-# GOTCHAS:               Enforce required disclaimers and non-official flags directly in schema defaults/validators so clients never mislabel heuristic fish hints as official.
-# TODO:                  1) Define Pydantic v2 schemas for F8-F15 including explicit provenance and copy-rule fields.
+"""Pydantic v2 schemas for Earth Observation layers, PFZ, blooms, and cyclones."""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+from typing import Any, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+FISH_HINT_DISCLAIMER = (
+    "Satellite-derived heuristic hint only, not an official PFZ or catch guarantee."
+)
+
+
+class _SchemaBase(BaseModel):
+    model_config = ConfigDict(from_attributes=True, hide_input_in_errors=True)
+
+
+class SpatialQueryIn(BaseModel):
+    """Spatial query by center+radius_km or [min_lon, min_lat, max_lon, max_lat] bbox."""
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    lat: float | None = Field(default=None, ge=-90.0, le=90.0)
+    lon: float | None = Field(default=None, ge=-180.0, le=180.0)
+    radius_km: float | None = Field(default=None, gt=0.0, le=1000.0)
+    bbox: list[float] | None = Field(default=None, min_length=4, max_length=4)
+
+    @model_validator(mode="after")
+    def _validate_spatial_params(self) -> SpatialQueryIn:
+        has_point = self.lat is not None or self.lon is not None
+        if has_point and (self.lat is None or self.lon is None):
+            raise ValueError("Both lat and lon must be provided together.")
+        if self.bbox is not None:
+            min_lon, min_lat, max_lon, max_lat = self.bbox
+            if not (-180.0 <= min_lon <= max_lon <= 180.0):
+                raise ValueError("Invalid bbox longitude bounds.")
+            if not (-90.0 <= min_lat <= max_lat <= 90.0):
+                raise ValueError("Invalid bbox latitude bounds.")
+        return self
+
+
+class SatelliteProvenanceOut(_SchemaBase):
+    satellite_name: str
+    sensor_name: str
+    product_id: str
+    parameter: str
+    pass_timestamp: datetime
+    spatial_resolution_m: float | None = None
+    processing_timestamp: datetime
+    cloud_cover_pct: float | None = None
+    source_url: str | None = None
+
+
+class LayerMetadataOut(_SchemaBase):
+    parameter: Literal["sst", "chlorophyll", "cloud"]
+    tile_url_template: str
+    geojson_available: bool
+    provenance: SatelliteProvenanceOut
+
+
+class OceanIndicatorOut(_SchemaBase):
+    site_id: UUID
+    sst_c: float | None = None
+    sst_anomaly_c: float | None = None
+    chl_a_mg_m3: float | None = None
+    chl_anomaly: float | None = None
+    cloud_obscured: bool
+    observed_at: datetime
+    provenance: SatelliteProvenanceOut
+
+
+class GeoJsonFeatureOut(BaseModel):
+    type: Literal["Feature"] = "Feature"
+    geometry: dict[str, Any]
+    properties: dict[str, Any] = Field(default_factory=dict)
+
+
+class GeoJsonFeatureCollectionOut(BaseModel):
+    type: Literal["FeatureCollection"] = "FeatureCollection"
+    features: list[GeoJsonFeatureOut] = Field(default_factory=list)
+    properties: dict[str, Any] = Field(default_factory=dict)
+
+
+class FishAggregationZoneOut(_SchemaBase):
+    centroid_lat: float = Field(ge=-90.0, le=90.0)
+    centroid_lon: float = Field(ge=-180.0, le=180.0)
+    distance_km: float
+    bearing_deg: float
+    confidence: Literal["LOW", "MEDIUM", "HIGH"]
+    index_score: float
+    is_official: Literal[False] = False
+    disclaimer: str = FISH_HINT_DISCLAIMER
+
+
+class PfzAdvisoryItemOut(_SchemaBase):
+    id: UUID
+    site_id: UUID | None = None
+    source: str
+    is_official: bool
+    bulletin_date: date
+    advisory_text: str
+    geojson: dict[str, Any] | None = None
+    portal_url: str | None = None
+
+
+class PfzResponseOut(_SchemaBase):
+    available: bool
+    advisories: list[PfzAdvisoryItemOut] = Field(default_factory=list)
+    official_portal_note: str
+    source: str
+
+
+class BloomAlertOut(_SchemaBase):
+    severity: str
+    cloud_obscured: bool
+    copy_label: Literal["possible bloom detected by satellite", "no clear pass"]
+    source: str
+    pass_timestamp: datetime
+    cloud_cover_caveat: str
+    never_alters_risk_status: Literal[True] = True
+
+
+class CycloneOut(_SchemaBase):
+    imd_id: str
+    name: str
+    category: str
+    status: str
+    advisory_text: str
+    is_official: bool
+    track_geojson: GeoJsonFeatureCollectionOut
+    cloud_overlay_url: str | None = None
+    issued_at: datetime
+
+
+class HazardDetectionOut(_SchemaBase):
+    id: UUID
+    hazard_type: Literal["OIL_SPILL", "VESSEL_ANOMALY", "DEBRIS", "OTHER"]
+    confidence_score: float = Field(ge=0.0, le=1.0)
+    sensor_source: str
+    geojson: dict[str, Any]
+    observed_at: datetime
+    metadata_jsonb: dict[str, Any] = Field(default_factory=dict)
