@@ -1,9 +1,8 @@
 """Pytest fixtures for the Fisherman backend.
 
-Provides native async SQLAlchemy engine/session fixtures (using
-``pytest-asyncio`` without ``asyncio.run`` inside async fixtures), a FastAPI
-test app mounting currently implemented routers, an ``httpx.AsyncClient``
-using ``ASGITransport``, and ``admin_api_key``.
+Provides native async SQLAlchemy engine/session fixtures, a FastAPI test app
+mounting all implemented vertical-slice routers (including admin) and exception
+handlers, an ``httpx.AsyncClient`` using ``ASGITransport``, and ``admin_api_key``.
 """
 
 from collections.abc import AsyncGenerator
@@ -21,20 +20,27 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
+import app.advisory.models  # noqa: F401
+import app.alerts.models  # noqa: F401
+import app.safety.models  # noqa: F401
+import app.satellite.models  # noqa: F401
 import app.users.models  # noqa: F401
+import app.voice_rag.models  # noqa: F401
 import app.whatsapp.models  # noqa: F401
+from app.admin.router import router as admin_router
+from app.advisory.router import router as advisory_router
+from app.alerts.router import router as alerts_router
 from app.core.config import get_settings
 from app.core.database import Base, get_db
+from app.core.exceptions import register_exception_handlers
+from app.safety.router import router as safety_router
+from app.satellite.router import router as satellite_router
 from app.users.router import router as users_router
+from app.voice_rag.router import router as voice_rag_router
 
 
 def _create_available_tables(sync_conn: Connection) -> None:
-    """Create all tables in ``Base.metadata`` when FK targets exist.
-
-    If ``advisory.models`` (which defines ``landing_sites``) is not merged yet,
-    ``users.home_site_id`` causes ``NoReferencedTableError``. In that case,
-    create all currently defined tables omitting unresolved external FKs.
-    """
+    """Create all tables in ``Base.metadata`` when FK targets exist."""
     try:
         Base.metadata.create_all(sync_conn)
     except NoReferencedTableError:
@@ -93,15 +99,20 @@ async def db_session(async_engine: AsyncEngine) -> AsyncGenerator[AsyncSession, 
 
 @pytest.fixture
 def app(db_session: AsyncSession) -> FastAPI:
-    """FastAPI application mounting available routers with overridden DB dependency."""
+    """FastAPI application mounting all domain routers with overridden DB dependency."""
     application = FastAPI()
+    register_exception_handlers(application)
     application.include_router(users_router)
-    try:
-        from app.admin.router import router as admin_router
+    application.include_router(advisory_router)
+    application.include_router(satellite_router)
+    application.include_router(voice_rag_router)
+    application.include_router(safety_router)
+    application.include_router(alerts_router)
+    application.include_router(admin_router)
 
-        application.include_router(admin_router)
-    except ImportError:
-        pass
+    @application.get("/health", tags=["health"])
+    async def health_check() -> dict[str, object]:
+        return {"status": "ok", "database": True, "scheduler_running": False}
 
     async def _override_get_db() -> AsyncGenerator[AsyncSession, None]:
         yield db_session

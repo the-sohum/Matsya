@@ -1,23 +1,83 @@
-# FILE:                  backend/app/main.py
-# PURPOSE:               FastAPI application factory, lifespan manager (DB + single-instance APScheduler), CORS configuration, root `/health`, and route mounting.
-# FEATURES:              Versioned `/api/v1` Web API, WhatsApp Cloud API webhook, Admin routes, Health check
-# TECH:                  FastAPI, Uvicorn, Lifespan context manager, `CORSMiddleware`, `APScheduler`.
-# CONTENTS TO IMPLEMENT:
-#   - `lifespan(app: FastAPI)` async context manager:
-#     * Initializes async DB engine & loads config/templates
-#     * Starts single-instance APScheduler (`jobs/scheduler.py`) and shuts it down cleanly on exit
-#   - `create_app() -> FastAPI`:
-#     * Configures OpenAPI metadata (`title`, `version`, `servers`)
-#     * Registers `CORSMiddleware` using `settings.CORS_ORIGINS`
-#     * Registers exception handlers from `core/exceptions.py`
-#     * Mounts root `GET /health` endpoint (DB ping + scheduler status)
-#     * Mounts `/api/v1` routers: `users.router`, `advisory.router`, `alerts.router`, `satellite.router`, `safety.router`, `voice_rag.router`
-#     * Mounts `/webhooks/whatsapp` router (`whatsapp/webhook.py`)
-#     * Mounts `/admin` router (`admin/router.py`)
-#   - `app = create_app()`
-# INPUTS:                `Settings` from `app.core.config`.
-# OUTPUTS:               ASGI FastAPI application served by single-worker Uvicorn.
-# CONNECTS TO:           app/core/*, all domain `router.py` modules, app/whatsapp/webhook.py, app/admin/router.py, app/jobs/scheduler.py.
-# DATA NOTES:            `CORS_ORIGINS` must be read strictly from environment config (never hardcode wildcard `*` in production).
-# GOTCHAS:               Only run with 1 Uvicorn worker because `lifespan` starts in-process APScheduler; multiple workers would duplicate alerts.
-# TODO:                  1) Implement `lifespan` starting/stopping DB engine and scheduler 2) Implement `create_app()` with CORS, exception handlers, `/health`, and all routers.
+"""FastAPI application factory, lifespan manager, CORS, health, and route mounting."""
+
+from __future__ import annotations
+
+import contextlib
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.admin.router import router as admin_router
+from app.advisory.router import router as advisory_router
+from app.alerts.router import router as alerts_router
+from app.core.config import get_settings
+from app.core.database import check_db_health, dispose_engine
+from app.core.exceptions import register_exception_handlers
+from app.jobs.scheduler import scheduler, shutdown_scheduler, start_scheduler
+from app.safety.router import router as safety_router
+from app.satellite.router import router as satellite_router
+from app.users.router import router as users_router
+from app.voice_rag.router import router as voice_rag_router
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    """Start single-instance APScheduler on boot and clean up scheduler + DB pool on exit."""
+    start_scheduler()
+    try:
+        yield
+    finally:
+        shutdown_scheduler()
+        await dispose_engine()
+
+
+def create_app() -> FastAPI:
+    """Construct the FastAPI ASGI application without executing lifespan side effects."""
+    settings = get_settings()
+    application = FastAPI(
+        title="Matsya Coastal Safety API",
+        version="0.1.0",
+        description=(
+            "Fisher Safety App backend: deterministic sea advisories, Earth Observation layers, "
+            "grounded multilingual voice/RAG assistant, safe routing, SOS, and WhatsApp alerts."
+        ),
+        lifespan=lifespan,
+    )
+
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.CORS_ORIGINS,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+    register_exception_handlers(application)
+
+    @application.get("/health", tags=["health"])
+    async def health_check() -> dict[str, object]:
+        db_ok = await check_db_health()
+        return {
+            "status": "ok" if db_ok else "degraded",
+            "database": db_ok,
+            "scheduler_running": scheduler.running,
+        }
+
+    application.include_router(users_router)
+    application.include_router(advisory_router)
+    application.include_router(alerts_router)
+    application.include_router(satellite_router)
+    application.include_router(safety_router)
+    application.include_router(voice_rag_router)
+    application.include_router(admin_router)
+
+    with contextlib.suppress(ImportError):
+        from app.whatsapp.webhook import router as whatsapp_router
+
+        application.include_router(whatsapp_router)
+
+    return application
+
+
+app = create_app()

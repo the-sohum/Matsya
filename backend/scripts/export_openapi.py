@@ -1,14 +1,35 @@
-# FILE:                  backend/scripts/export_openapi.py
-# PURPOSE:               Exports the live FastAPI OpenAPI 3.1 schema to `backend/openapi.yaml` for the future mobile-first web app team.
-# FEATURES:              OpenAPI contract export (`make openapi`), Web App integration (F1-F21, F26)
-# TECH:                  `PyYAML`, FastAPI `app.openapi()`.
-# CONTENTS TO IMPLEMENT:
-#   - `export_schema(output_path: Path) -> None`
-#     (imports `create_app` without starting scheduler/DB connections, calls `app.openapi()`, dumps formatted YAML to `backend/openapi.yaml`)
-#   - `main()` CLI entrypoint (`python -m scripts.export_openapi`)
-# INPUTS:                FastAPI app routes and Pydantic schemas (`app/main.py`).
-# OUTPUTS:               Updated `backend/openapi.yaml`.
-# CONNECTS TO:           app/main.py, backend/openapi.yaml, Makefile (`openapi` target), frontend/README.md.
-# DATA NOTES:            Do NOT run FastAPI lifespan DB/scheduler startup during schema export so `export_openapi.py` works offline in CI.
-# GOTCHAS:               Ensure `create_app()` does not require a live PostgreSQL connection just to construct routes and call `app.openapi()`.
-# TODO:                  1) Call `create_app().openapi()` 2) Serialize cleanly to `backend/openapi.yaml`.
+"""CLI script exporting the FastAPI OpenAPI 3.1 schema to `backend/openapi.yaml`."""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+import yaml
+
+from app.main import create_app
+
+DEFAULT_OUTPUT = Path(__file__).resolve().parents[1] / "openapi.yaml"
+
+
+def export_schema(output_path: Path = DEFAULT_OUTPUT) -> Path:
+    """Build the FastAPI app offline and serialize its OpenAPI schema to YAML."""
+    app = create_app()
+    spec = app.openapi()
+    output_path.write_text(
+        yaml.safe_dump(spec, sort_keys=False, allow_unicode=True),
+        encoding="utf-8",
+    )
+    return output_path
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Export OpenAPI schema to YAML.")
+    parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
+    args = parser.parse_args()
+    written = export_schema(args.output)
+    print(f"Exported OpenAPI schema to {written}")
+
+
+if __name__ == "__main__":
+    main()
