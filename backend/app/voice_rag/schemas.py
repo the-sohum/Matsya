@@ -1,17 +1,109 @@
-# FILE:                  backend/app/voice_rag/schemas.py
-# PURPOSE:               Pydantic v2 schemas for voice queries, STT, TTS, cached audio metadata, and grounded RAG chat responses with citations.
-# FEATURES:              Voice assistant (F5), RAG chatbot (F6)
-# TECH:                  Pydantic v2 (`BaseModel`, `UUID`, `datetime`).
-# CONTENTS TO IMPLEMENT:
-#   - `SttResponseOut`: `transcript: str`, `detected_language: str`, `provider: str`
-#   - `TtsRequestIn`: `text: str`, `language: Literal["kn", "en", "hi"]`
-#   - `TtsResponseOut`: `audio_id: str`, `audio_url: str`, `mime_type: str`, `provider: str`
-#   - `CitationOut`: `document_id: UUID`, `title: str`, `source_org: str`, `source_url: str | None`, `excerpt: str`
-#   - `ChatQueryIn`: `query: str`, `language: str | None`, `site_id: UUID | None`, `session_id: UUID | None`
-#   - `ChatAnswerOut`: `session_id: UUID`, `answer: str`, `intent: str`, `citations: list[CitationOut]`, `is_deterministic_status: bool`, `audio_url: str | None`, `disclaimer: str | None`
-# INPUTS:                HTTP multipart audio uploads, JSON chat/TTS requests, and service outputs.
-# OUTPUTS:               Typed API responses for Web App voice/chat UI and WhatsApp assistant service.
-# CONNECTS TO:           app/voice_rag/router.py, app/voice_rag/service.py, app/voice_rag/rag.py.
-# DATA NOTES:            Language codes: `kn` (Kannada primary), `en`, `hi`; note `kok` (Konkani) stretch & `tcy` (Tulu) roadmap in comments.
-# GOTCHAS:               Ensure `citations` is always populated for `general_rag` answers; if zero relevant chunks match, return an explicit "not found in official docs" response.
-# TODO:                  1) Define Pydantic v2 DTOs for STT, TTS, Voice Query, and Cited Chat.
+"""Pydantic v2 schemas for voice STT/TTS, RAG indexing, search, and cited chat."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field
+
+SupportedRagLanguage = Literal["kn", "ml", "ta", "te", "hi", "en"]
+
+
+class _SchemaBase(BaseModel):
+    model_config = ConfigDict(from_attributes=True, hide_input_in_errors=True)
+
+
+class SttResponseOut(_SchemaBase):
+    transcript: str
+    detected_language: str
+    provider: str
+
+
+class TtsRequestIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    text: str = Field(min_length=1, max_length=4000)
+    language: Literal["kn", "en", "hi"]
+
+
+class TtsResponseOut(_SchemaBase):
+    audio_id: str
+    audio_url: str
+    mime_type: str
+    provider: str
+
+
+class CitationOut(_SchemaBase):
+    document_id: UUID
+    title: str
+    source_org: str
+    source_url: str | None = None
+    excerpt: str
+
+
+class RagDocumentCreateIn(BaseModel):
+    """Payload to ingest and chunk an official document into the RAG corpus."""
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    title: str = Field(min_length=1, max_length=255)
+    source_org: str = Field(min_length=1, max_length=100)
+    doc_type: str = Field(min_length=1, max_length=64)
+    language: SupportedRagLanguage
+    content: str = Field(min_length=1)
+    source_url: str | None = Field(default=None, max_length=512)
+    published_at: datetime | None = None
+    metadata_jsonb: dict[str, Any] = Field(default_factory=dict)
+
+
+class RagDocumentOut(_SchemaBase):
+    id: UUID
+    title: str
+    source_org: str
+    doc_type: str
+    language: SupportedRagLanguage
+    source_url: str | None = None
+    published_at: datetime | None = None
+    indexed_at: datetime
+    content_hash: str
+    metadata_jsonb: dict[str, Any] = Field(default_factory=dict)
+
+
+class RagSearchQueryIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    query: str = Field(min_length=1, max_length=1000)
+    language: SupportedRagLanguage | None = None
+    top_k: int = Field(default=5, ge=1, le=20)
+
+
+class RagSearchResultOut(_SchemaBase):
+    chunk_id: UUID
+    document_id: UUID
+    title: str
+    source_org: str
+    source_url: str | None = None
+    content: str
+    similarity: float
+    metadata_jsonb: dict[str, Any] = Field(default_factory=dict)
+
+
+class ChatQueryIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    query: str = Field(min_length=1, max_length=2000)
+    language: SupportedRagLanguage | None = None
+    site_id: UUID | None = None
+    session_id: UUID | None = None
+
+
+class ChatAnswerOut(_SchemaBase):
+    session_id: UUID
+    answer: str
+    intent: str
+    citations: list[CitationOut] = Field(default_factory=list)
+    is_deterministic_status: bool
+    audio_url: str | None = None
+    disclaimer: str | None = None
