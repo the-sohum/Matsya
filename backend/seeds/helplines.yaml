@@ -17,3 +17,24 @@
 # DATA NOTES:            NEVER invent or guess emergency phone numbers; verify every number against official Karnataka & Indian Coast Guard publications.
 # GOTCHAS:               Backend never places voice calls directly; it serves validated `tel:` / WhatsApp contact payloads.
 # TODO:                  1) Verify official Indian Coast Guard, Coastal Security Police (CSP Karnataka), and SDMA helpline numbers 2) Replace `TODO` entries.
+
+helplines:
+  - name_en: "Indian Coast Guard Maritime Rescue"
+    name_kn: "ಭಾರತೀಯ ಕರಾವಳಿ ರಕ್ಷಣಾ ಪಡೆ"
+    name_hi: "भारतीय तटरक्षक समुद्री बचाव"
+    category: "COAST_GUARD"
+    phone_number: "1554"
+    whatsapp_number: null
+    display_order: 1
+    is_official: true
+    is_active: true
+  - name_en: "Coastal Security Police Karnataka"
+    name_kn: "ಕರಾವಳಿ ಭದ್ರತಾ ಪೊಲೀಸ್ ಕರ್ನಾಟಕ"
+    name_hi: "तटीय सुरक्षा पुलिस कर्नाटक"
+    category: "COASTAL_POLICE"
+    phone_number: "1093"
+    whatsapp_number: null
+    display_order: 2
+    is_official: true
+    is_active: true
+

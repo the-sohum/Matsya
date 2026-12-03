@@ -11,3 +11,18 @@
 # DATA NOTES:            Track 1 owns all deterministic safety status computation—satellite modules and LLMs NEVER write directly to `status_cache`.
 # GOTCHAS:               Keep imports lazy or minimal if Alembic imports `advisory/models.py` directly.
 # TODO:                  1) Export `router`, `AdvisoryService`, `RiskLevel`, and `evaluate_slot`.
+
+from app.advisory.router import router
+from app.advisory.rules import RiskLevel, evaluate_slot
+from app.advisory.service import AdvisoryService
+
+advisory_router = router
+
+__all__ = [
+    "RiskLevel",
+    "router",
+    "advisory_router",
+    "AdvisoryService",
+    "evaluate_slot",
+]
+

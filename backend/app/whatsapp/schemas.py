@@ -16,7 +16,7 @@
 """WhatsApp Cloud API webhook parsing and outbound message builders."""
 
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -142,7 +142,7 @@ def _normalize(raw: dict[str, Any]) -> InboundWhatsAppMessage:
         wa_message_id=raw.get("id"),
         from_phone=_sender_phone(raw.get("from")),
         from_user_id=raw.get("from_user_id"),
-        timestamp=datetime.fromtimestamp(int(raw["timestamp"]), tz=timezone.utc),
+        timestamp=datetime.fromtimestamp(int(raw["timestamp"]), tz=UTC),
         msg_type=msg_type,
         **fields,
     )

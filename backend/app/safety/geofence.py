@@ -13,3 +13,8 @@
 # DATA NOTES:            Active only when dataset rows exist; never fabricate polygons.
 # GOTCHAS:               Ensure `ST_MakePoint(lon, lat)` passes longitude first, latitude second.
 # TODO:                  1) Implement empty-table short-circuit 2) Implement PostGIS `ST_Intersects` query with active time window filter.
+
+from app.safety.service import GeofenceService
+
+__all__ = ["GeofenceService"]
+

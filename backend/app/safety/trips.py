@@ -17,3 +17,8 @@
 # DATA NOTES:            Use `extended_until` as the effective deadline when present, otherwise `expected_return_at`.
 # GOTCHAS:               Never escalate directly to family contacts without first sending the fisherman reminder and waiting the configured escalation buffer; only message `ACTIVE` opted-in contacts.
 # TODO:                  1) Implement trip start/active/extend/checkin lifecycle 2) Implement two-stage `process_overdue_trips` state transitions with idempotent timestamps.
+
+from app.safety.service import TripService
+
+__all__ = ["TripService"]
+

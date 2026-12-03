@@ -10,3 +10,7 @@
 # DATA NOTES:            None.
 # GOTCHAS:               Avoid importing heavy ML/geospatial modules at package root so CLI scripts stay fast.
 # TODO:                  1) Keep package marker lightweight with optional `__version__` export.
+
+__version__ = "0.1.0"
+__all__ = ["__version__"]
+

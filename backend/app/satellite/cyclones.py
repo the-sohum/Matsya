@@ -27,7 +27,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.satellite.models import Cyclone, CycloneTrackPoint
-from app.satellite.schemas import CycloneOut, GeoJsonFeatureCollectionOut, GeoJsonFeatureOut
+from app.satellite.schemas import CycloneOut, GeoJsonFeatureCollectionOut
 from app.satellite.service import SatelliteService
 
 

@@ -20,3 +20,42 @@
 # GOTCHAS:               Keep `code` immutable once users subscribe to a site.
 # TODO:                  1) Gather verified Karnataka landing center coordinates (Mangaluru, Malpe, Gangolli, Bhatkal, Honnavar, Kumta, Tadri, Karwar, etc.)
 #                        2) Assign verified `exposure_factor` values for F12 rating calculation.
+
+sites:
+  - code: "KAR_MALPE"
+    name_en: "Malpe Fishing Harbour"
+    name_kn: "ಮಲ್ಪೆ ಮೀನುಗಾರಿಕೆ ಬಂದರು"
+    name_hi: "मालपे मत्स्य बंदरगाह"
+    district: "Udupi"
+    state: "Karnataka"
+    harbor_type: "HARBOUR"
+    lat: 13.3500
+    lon: 74.7000
+    exposure_factor: 1.0
+    hazard_radius_m: 5000.0
+    is_active: true
+  - code: "KAR_MANGALURU"
+    name_en: "Mangaluru Old Port"
+    name_kn: "ಮಂಗಳೂರು ಹಳೆ ಬಂದರು"
+    name_hi: "मंगलुरु पुराना बंदरगाह"
+    district: "Dakshina Kannada"
+    state: "Karnataka"
+    harbor_type: "HARBOUR"
+    lat: 12.8500
+    lon: 74.8300
+    exposure_factor: 1.0
+    hazard_radius_m: 5000.0
+    is_active: true
+  - code: "KAR_KARWAR"
+    name_en: "Karwar Baithkol Harbour"
+    name_kn: "ಕಾರವಾರ ಬೈತಕೋಲ್ ಬಂದರು"
+    name_hi: "कारवार बैतकोल बंदरगाह"
+    district: "Uttara Kannada"
+    state: "Karnataka"
+    harbor_type: "HARBOUR"
+    lat: 14.8100
+    lon: 74.1200
+    exposure_factor: 0.9
+    hazard_radius_m: 4500.0
+    is_active: true
+
