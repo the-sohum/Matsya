@@ -54,7 +54,7 @@ services:
       TZ: Asia/Kolkata
       AUDIO_CACHE_DIR: ${AUDIO_CACHE_DIR:-/app/audio_cache}
     ports:
-      - "8000:8000"
+      - "8001:8000"
     volumes:
       - audio_cache:/app/audio_cache
     command: >

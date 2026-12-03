@@ -60,7 +60,9 @@ class Settings(BaseSettings):
     ADMIN_API_KEY: str = Field(min_length=16, repr=False)
 
     # --- LLM & RAG ---
-    ANTHROPIC_API_KEY: str | None = None
+    GEMINI_API_KEY: str | None = Field(default=None, repr=False)
+    GEMINI_MODEL: str = "gemini-2.5-flash"
+    ANTHROPIC_API_KEY: str | None = Field(default=None, repr=False)
     EMBEDDING_MODEL: str
     EMBEDDING_DIM: int
 

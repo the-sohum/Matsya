@@ -263,6 +263,51 @@ class VoiceRagAssistantService:
         await db.flush()
         return session
 
+    async def _answer_with_gemini(
+        self, query: str, chunks: list[RagSearchResultOut], lang: str = "kn"
+    ) -> str | None:
+        settings = get_settings()
+        api_key = settings.GEMINI_API_KEY
+        if not api_key:
+            return None
+        context_text = "\n\n".join(
+            f"[{c.title} - {c.source_org}]: {c.content}" for c in chunks
+        )
+        url = (
+            f"https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{settings.GEMINI_MODEL}:generateContent"
+        )
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                resp = await client.post(
+                    url,
+                    params={"key": api_key},
+                    json={
+                        "systemInstruction": {"parts": [{"text": _RAG_SYSTEM_PROMPT}]},
+                        "contents": [
+                            {
+                                "role": "user",
+                                "parts": [
+                                    {
+                                        "text": (
+                                            f"Reply concisely in language '{lang}' strictly from "
+                                            f"these official excerpts.\nQuestion: {query}\n\n"
+                                            f"Excerpts:\n{context_text}"
+                                        )
+                                    }
+                                ],
+                            }
+                        ],
+                        "generationConfig": {"maxOutputTokens": 300},
+                    },
+                )
+                resp.raise_for_status()
+                data = resp.json()
+                return data["candidates"][0]["content"]["parts"][0]["text"]
+        except Exception as exc:
+            logger.warning("Gemini fallback triggered: %s", type(exc).__name__)
+            return None
+
     async def _answer_with_anthropic(
         self, query: str, chunks: list[RagSearchResultOut]
     ) -> str | None:
@@ -375,7 +420,9 @@ class VoiceRagAssistantService:
                     )
                     for c in chunks
                 ]
-                llm_answer = await self._answer_with_anthropic(query, chunks)
+                llm_answer = await self._answer_with_gemini(query, chunks, lang=lang)
+                if llm_answer is None:
+                    llm_answer = await self._answer_with_anthropic(query, chunks)
                 answer = llm_answer or f"According to {chunks[0].source_org}: {chunks[0].content}"
 
         audio_url: str | None = None
