@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime, time, timedelta
 from typing import Any
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from geoalchemy2 import Geography
 from sqlalchemy import cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.advisory.models import LandingSite
 
 from app.core.exceptions import NotFoundError
 from app.satellite.models import (
@@ -84,9 +88,17 @@ class SatelliteService:
     async def get_today_provenance(
         self, db: AsyncSession
     ) -> list[SatelliteProvenanceOut]:
+        ist = ZoneInfo("Asia/Kolkata")
+        today_ist = datetime.now(ist).date()
+        start_utc = datetime.combine(today_ist, time.min, tzinfo=ist).astimezone(UTC)
+        end_utc = start_utc + timedelta(days=1)
         rows = list(
             await db.scalars(
                 select(SatelliteProvenance)
+                .where(
+                    SatelliteProvenance.pass_timestamp >= start_utc,
+                    SatelliteProvenance.pass_timestamp < end_utc,
+                )
                 .order_by(SatelliteProvenance.pass_timestamp.desc())
                 .limit(50)
             )
@@ -132,8 +144,42 @@ class SatelliteService:
         lon: float | None = None,
         radius_km: float | None = None,
     ) -> GeoJsonFeatureCollectionOut:
-        if parameter == "sst" or parameter == "chlorophyll":
+        if parameter == "sst":
             return await self.get_fronts(db, bbox=bbox)
+        if parameter == "chlorophyll":
+            stmt = (
+                select(
+                    OceanIndicator,
+                    LandingSite.code,
+                    func.ST_AsGeoJSON(LandingSite.location).label("geojson"),
+                )
+                .join(LandingSite, OceanIndicator.site_id == LandingSite.id)
+                .order_by(OceanIndicator.observed_at.desc())
+            )
+            for clause in _spatial_filter(
+                LandingSite.location, bbox=bbox, lat=lat, lon=lon, radius_km=radius_km
+            ):
+                stmt = stmt.where(clause)
+            rows = (await db.execute(stmt.limit(100))).all()
+            features = [
+                GeoJsonFeatureOut(
+                    geometry=json.loads(gj),
+                    properties={
+                        "parameter": parameter,
+                        "site_code": code,
+                        "chl_a_mg_m3": ind.chl_a_mg_m3,
+                        "chl_anomaly": ind.chl_anomaly,
+                        "cloud_obscured": ind.cloud_obscured,
+                        "observed_at": ind.observed_at.isoformat(),
+                    },
+                )
+                for ind, code, gj in rows
+                if gj
+            ]
+            return GeoJsonFeatureCollectionOut(
+                features=features,
+                properties={"parameter": parameter, "count": len(features)},
+            )
         stmt = select(
             CycloneTrackPoint,
             func.ST_AsGeoJSON(CycloneTrackPoint.position).label("geojson"),
@@ -335,21 +381,33 @@ class SatelliteService:
 
     async def get_cyclones(self, db: AsyncSession) -> list[CycloneOut]:
         cyclones = list(
-            await db.scalars(select(Cyclone).order_by(Cyclone.issued_at.desc()).limit(20))
+            await db.scalars(
+                select(Cyclone)
+                .where(func.upper(Cyclone.status) != "DISSIPATED")
+                .order_by(Cyclone.issued_at.desc())
+                .limit(20)
+            )
         )
-        results: list[CycloneOut] = []
-        for cyc in cyclones:
-            pts = (
-                await db.execute(
-                    select(
-                        CycloneTrackPoint,
-                        func.ST_AsGeoJSON(CycloneTrackPoint.position).label("pt_json"),
-                    )
-                    .where(CycloneTrackPoint.cyclone_id == cyc.id)
-                    .order_by(CycloneTrackPoint.point_time.asc())
+        if not cyclones:
+            return []
+
+        cyclone_ids = [c.id for c in cyclones]
+        pts_rows = (
+            await db.execute(
+                select(
+                    CycloneTrackPoint,
+                    func.ST_AsGeoJSON(CycloneTrackPoint.position).label("pt_json"),
                 )
-            ).all()
-            features = [
+                .where(CycloneTrackPoint.cyclone_id.in_(cyclone_ids))
+                .order_by(CycloneTrackPoint.point_time.asc())
+            )
+        ).all()
+
+        pts_by_cyclone: dict[UUID, list[GeoJsonFeatureOut]] = {cid: [] for cid in cyclone_ids}
+        for pt, pt_json in pts_rows:
+            if not pt_json:
+                continue
+            pts_by_cyclone[pt.cyclone_id].append(
                 GeoJsonFeatureOut(
                     geometry=json.loads(pt_json),
                     properties={
@@ -358,23 +416,24 @@ class SatelliteService:
                         "wind_kt": pt.wind_kt,
                     },
                 )
-                for pt, pt_json in pts
-                if pt_json
-            ]
-            results.append(
-                CycloneOut(
-                    imd_id=cyc.imd_id,
-                    name=cyc.name,
-                    category=cyc.category,
-                    status=cyc.status,
-                    advisory_text=cyc.advisory_text,
-                    is_official=cyc.is_official,
-                    track_geojson=GeoJsonFeatureCollectionOut(features=features),
-                    cloud_overlay_url="/api/v1/satellite/layers/cloud/geojson",
-                    issued_at=cyc.issued_at,
-                )
             )
-        return results
+
+        return [
+            CycloneOut(
+                imd_id=cyc.imd_id,
+                name=cyc.name,
+                category=cyc.category,
+                status=cyc.status,
+                advisory_text=cyc.advisory_text,
+                is_official=cyc.is_official,
+                track_geojson=GeoJsonFeatureCollectionOut(
+                    features=pts_by_cyclone.get(cyc.id, [])
+                ),
+                cloud_overlay_url="/api/v1/satellite/layers/cloud/geojson",
+                issued_at=cyc.issued_at,
+            )
+            for cyc in cyclones
+        ]
 
     async def get_hazard_detections(
         self,

@@ -19,6 +19,12 @@ class NasaGibsAdapter(BaseDataAdapter):
         "chlorophyll": "MODIS_Aqua_L3_Chlorophyll_a",
         "cloud": "VIIRS_SNPP_CorrectedReflectance_TrueColor",
     }
+    # TODO: verify exact TileMatrixSet IDs against NASA GIBS WMTSCapabilities.xml.
+    tile_matrix_sets = {
+        "sst": "1km",
+        "chlorophyll": "1km",
+        "cloud": "250m",
+    }
 
     async def fetch(
         self, target_date: date | None = None, **kwargs: Any
@@ -31,9 +37,10 @@ class NasaGibsAdapter(BaseDataAdapter):
         pass_ts = datetime.combine(target_date, time(8, 0), tzinfo=UTC)
         records: list[EoGridRecord] = []
         for param, layer_id in self.layer_ids.items():
+            matrix_set = self.tile_matrix_sets.get(param, "1km")
             tile_url = (
                 "https://gibs.earthdata.nasa.gov/wmts/epsg4326/best/"
-                f"{layer_id}/default/{date_str}/250m/{{z}}/{{y}}/{{x}}.png"
+                f"{layer_id}/default/{date_str}/{matrix_set}/{{z}}/{{y}}/{{x}}.png"
             )
             records.append(
                 EoGridRecord(
