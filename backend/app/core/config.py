@@ -79,7 +79,8 @@ class Settings(BaseSettings):
     TWILIO_ACCOUNT_SID: str | None = None
     TWILIO_AUTH_TOKEN: str | None = None
     TWILIO_FROM: str | None = None
-
+    WHATSAPP_GRAPH_BASE_URL: str | None = None      # TODO: confirm (Meta Graph API host)
+    WHATSAPP_GRAPH_API_VERSION: str | None = None   # TODO: confirm (version string Meta currently supports)
     # --- Earth Observation ---
     COPERNICUS_MARINE_USER: str | None = None
     COPERNICUS_MARINE_PASSWORD: str | None = None

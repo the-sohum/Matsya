@@ -135,15 +135,21 @@ class SourcedRecord:
 # --------------------------------------------------------------------------------------
 @runtime_checkable
 class MessagingProvider(Protocol):
-    """Chat-channel delivery (implemented by app/whatsapp/client.py)."""
+    """Chat-channel delivery (implemented by app/whatsapp/client.py).
 
-    async def send_text(self, to: str, body: str) -> SendResult: ...
+    Free-form sends (text, interactive, audio) need `session_last_inbound_at` to prove the 24h window is open.
+    """
+
+    async def send_text(
+        self, to: str, body: str, session_last_inbound_at: datetime | None = None
+    ) -> SendResult: ...
 
     async def send_interactive_buttons(
         self,
         to: str,
         body: str,
         buttons: Sequence[InteractiveButton],
+        session_last_inbound_at: datetime | None = None,
     ) -> SendResult: ...
 
     async def send_interactive_list(
@@ -152,6 +158,7 @@ class MessagingProvider(Protocol):
         body: str,
         button_label: str,
         sections: Sequence[ListSection],
+        session_last_inbound_at: datetime | None = None,
     ) -> SendResult: ...
 
     async def send_template(
@@ -162,10 +169,19 @@ class MessagingProvider(Protocol):
         params: Sequence[str],
     ) -> SendResult: ...
 
-    async def send_audio(self, to: str, audio_bytes: bytes, mime_type: str) -> SendResult:
+    async def send_audio(
+        self,
+        to: str,
+        audio_bytes: bytes,
+        mime_type: str,
+        session_last_inbound_at: datetime | None = None,
+    ) -> SendResult:
         """Implementations upload the bytes to the provider's media API, then send by media id."""
         ...
 
+    async def download_media(self, media_id: str) -> tuple[bytes, str]:
+        """Fetch an inbound media object (e.g. a voice note). Returns (bytes, mime_type)."""
+        ...
 
 @runtime_checkable
 class STTProvider(Protocol):
