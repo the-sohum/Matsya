@@ -11,3 +11,27 @@
 # DATA NOTES:            Asymmetric Satellite Rule: Track 2 indicators are informational or may only raise caution; bloom watch NEVER alters `GO`/`CAUTION`/`NO_GO`.
 # GOTCHAS:               Keep heavy scientific imports (`xarray`, `rasterio`, `scikit-image`) inside module functions or submodules, not package `__init__.py`.
 # TODO:                  1) Export `router` and Track 2 service classes cleanly.
+
+from app.satellite.bloom import BloomWatchService
+from app.satellite.cyclones import CycloneService
+from app.satellite.fish_index import FishIndexService
+from app.satellite.fronts import OceanFrontService
+from app.satellite.layers import SatelliteLayersService
+from app.satellite.provenance import ProvenanceService
+from app.satellite.router import router
+from app.satellite.service import SatelliteService
+
+OceanFrontDetector = OceanFrontService
+
+__all__ = [
+    "router",
+    "SatelliteService",
+    "SatelliteLayersService",
+    "OceanFrontService",
+    "OceanFrontDetector",
+    "FishIndexService",
+    "BloomWatchService",
+    "CycloneService",
+    "ProvenanceService",
+]
+

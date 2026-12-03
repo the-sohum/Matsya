@@ -11,3 +11,18 @@
 # DATA NOTES:            Strict isolation: `voice_rag/` NEVER computes or overrides sea-safety status (`GO`/`CAUTION`/`NO_GO`).
 # GOTCHAS:               Keep `sentence-transformers` model loading lazy so FastAPI startup remains fast during tests/migrations.
 # TODO:                  1) Export `router` and Track 4 assistant services.
+
+from app.voice_rag.intent import IntentClassifier
+from app.voice_rag.rag import GroundedRagService
+from app.voice_rag.router import router
+from app.voice_rag.service import VoiceRagAssistantService
+from app.voice_rag.speech import SpeechPipeline
+
+__all__ = [
+    "router",
+    "VoiceRagAssistantService",
+    "SpeechPipeline",
+    "IntentClassifier",
+    "GroundedRagService",
+]
+

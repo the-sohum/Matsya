@@ -19,6 +19,7 @@ from app.core.config import get_settings
 from app.core.exceptions import NotFoundError, ValidationDomainError
 from app.satellite.service import SatelliteService
 from app.users.models import User
+from app.voice_rag.intent import IntentClassifier
 from app.voice_rag.models import (
     EMBEDDING_DIM,
     ChatChannel,
@@ -37,8 +38,19 @@ from app.voice_rag.schemas import (
     SttResponseOut,
     TtsResponseOut,
 )
+from app.voice_rag.speech import SpeechPipeline
 
 logger = logging.getLogger(__name__)
+
+_DEFAULT_INTENT_ARTIFACT = (
+    Path(__file__).resolve().parents[2] / "config" / "intent_classifier.joblib"
+)
+_MIN_RAG_SIMILARITY = 0.10
+_RAG_SYSTEM_PROMPT = (
+    "You are an assistant for Karnataka coastal fishermen. Answer ONLY from the provided "
+    "official document excerpts, ALWAYS cite the document title and source_org, and REFUSE "
+    "to predict sea conditions, waves, wind, or Go/No-Go safety status."
+)
 
 _NOT_FOUND_OFFICIAL_MSG = (
     "No matching guidance was found in official fisheries, INCOIS, or Coast Guard documents."
@@ -96,6 +108,9 @@ class VoiceRagAssistantService:
     def __init__(self) -> None:
         self._advisory = AdvisoryService()
         self._satellite = SatelliteService()
+        self._speech = SpeechPipeline()
+        self._intent_classifier = IntentClassifier()
+        self._intent_classifier.load_model(_DEFAULT_INTENT_ARTIFACT)
 
     async def ingest_document(
         self, db: AsyncSession, data: RagDocumentCreateIn
@@ -179,14 +194,13 @@ class VoiceRagAssistantService:
     ) -> SttResponseOut:
         if not audio_bytes:
             raise ValidationDomainError("Audio payload is empty.", code="EMPTY_AUDIO")
-        settings = get_settings()
-        lang = lang_hint or settings.DEFAULT_LANGUAGE
-        if settings.BHASHINI_API_KEY and settings.BHASHINI_USER_ID:
-            logger.info("Bhashini credentials present; using offline fallback in local runtime.")
+        result = await self._speech.transcribe_audio(
+            audio_bytes, mime_type, lang_hint=lang_hint
+        )
         return SttResponseOut(
-            transcript="[offline audio transcript unavailable without Bhashini ASR]",
-            detected_language=lang,
-            provider="offline_fallback",
+            transcript=result.text,
+            detected_language=result.language,
+            provider=result.provider,
         )
 
     async def synthesize_speech(self, text: str, language: str) -> TtsResponseOut:
@@ -270,6 +284,7 @@ class VoiceRagAssistantService:
                     json={
                         "model": "claude-3-5-haiku-latest",
                         "max_tokens": 300,
+                        "system": _RAG_SYSTEM_PROMPT,
                         "messages": [
                             {
                                 "role": "user",
@@ -305,7 +320,7 @@ class VoiceRagAssistantService:
         )
         db.add(ChatMessage(session_id=session.id, role=ChatRole.USER.value, content=query))
 
-        intent = _classify_intent(query)
+        intent = self._intent_classifier.predict(query, lang=lang).intent.value.upper()
         citations: list[CitationOut] = []
         is_deterministic = False
         disclaimer: str | None = None
@@ -346,6 +361,7 @@ class VoiceRagAssistantService:
             chunks = await self.search_chunks(db, query, language=lang, top_k=3)
             if not chunks and lang != "en":
                 chunks = await self.search_chunks(db, query, language=None, top_k=3)
+            chunks = [c for c in chunks if c.similarity >= _MIN_RAG_SIMILARITY]
             if not chunks:
                 answer = _NOT_FOUND_OFFICIAL_MSG
             else:
