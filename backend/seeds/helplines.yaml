@@ -37,4 +37,13 @@ helplines:
     display_order: 2
     is_official: true
     is_active: true
+  - name_en: "National Emergency Helpline"
+    name_kn: "ರಾಷ್ಟ್ರೀಯ ತುರ್ತು ಸಹಾಯವಾಣಿ"
+    name_hi: "राष्ट्रीय आपातकालीन हेल्पलाइन"
+    category: "DISASTER_CONTROL"
+    phone_number: "112"
+    whatsapp_number: null
+    display_order: 3
+    is_official: true
+    is_active: true
 

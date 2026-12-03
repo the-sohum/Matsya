@@ -41,36 +41,38 @@ from app.whatsapp.state_machine import WhatsAppStateMachine
 class _MockMessaging:
     def __init__(self) -> None:
         self.sent: list[tuple[str, str]] = []
+        self.templates: list[tuple[str, str, list[str]]] = []
 
     async def send_text(self, to: str, body: str, **_: Any) -> SendResult:
         self.sent.append(("text", body))
-        return SendResult(provider="mock", ok=True)
+        return SendResult(provider="mock", accepted=True)
 
     async def send_interactive_buttons(
         self, to: str, body: str, buttons: list[InteractiveButton], **_: Any
     ) -> SendResult:
         del to, buttons
         self.sent.append(("buttons", body))
-        return SendResult(provider="mock", ok=True)
+        return SendResult(provider="mock", accepted=True)
 
     async def send_interactive_list(
         self, to: str, body: str, button_label: str, sections: list[ListSection], **_: Any
     ) -> SendResult:
         del to, button_label, sections
         self.sent.append(("list", body))
-        return SendResult(provider="mock", ok=True)
+        return SendResult(provider="mock", accepted=True)
 
     async def send_template(
         self, to: str, template_name: str, lang: str, params: list[str]
     ) -> SendResult:
-        del to, lang, params
+        del lang
         self.sent.append(("template", template_name))
-        return SendResult(provider="mock", ok=True)
+        self.templates.append((to, template_name, list(params)))
+        return SendResult(provider="mock", accepted=True)
 
     async def send_audio(self, to: str, audio_bytes: bytes, mime_type: str) -> SendResult:
         del to, audio_bytes, mime_type
         self.sent.append(("audio", "audio"))
-        return SendResult(provider="mock", ok=True)
+        return SendResult(provider="mock", accepted=True)
 
 
 def _msg(
@@ -212,27 +214,48 @@ async def test_two_sided_number_change_enforces_codes_and_cooling_off(
     req = await users_svc.initiate_number_change(
         db_session, user, "+919800000016", messaging=messaging
     )
-    assert req.cooling_off_until > datetime.now(UTC) + timedelta(
+    assert req.status == "PENDING"
+    assert req.cooling_off_until is None
+
+    codes_by_phone = {to: params[0] for to, _, params in messaging.templates}
+    req_after_old = await users_svc.confirm_number_change_side(
+        db_session, "+919800000015", codes_by_phone["+919800000015"], messaging=messaging
+    )
+    assert req_after_old.status == "PENDING"
+    assert req_after_old.cooling_off_until is None
+
+    req_after_both = await users_svc.confirm_number_change_side(
+        db_session, "+919800000016", codes_by_phone["+919800000016"], messaging=messaging
+    )
+    assert req_after_both.status == "COOLING_OFF"
+    assert req_after_both.cooling_off_until is not None
+    assert req_after_both.cooling_off_until > datetime.now(UTC) + timedelta(
         hours=get_settings().NUMBER_CHANGE_COOLING_OFF_H - 1
     )
+    assert any(to == "+919800000015" and "pending" in tpl for to, tpl, _ in messaging.templates)
 
 
 @pytest.mark.asyncio
 async def test_web_login_code_matching_activates_jwt_session(
-    db_session: AsyncSession,
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    user = User(phone_number="+919800000017", language="en")
-    db_session.add(user)
-    await db_session.flush()
+    monkeypatch.setenv("WHATSAPP_BUSINESS_NUMBER", "919800000000")
+    get_settings.cache_clear()
+    try:
+        user = User(phone_number="+919800000017", language="en")
+        db_session.add(user)
+        await db_session.flush()
 
-    users_svc = UserService()
-    start = await users_svc.start_whatsapp_web_login(db_session)
-    verified = await users_svc.verify_whatsapp_web_login_code(
-        db_session, user.phone_number, start.code
-    )
-    assert verified is True
-    row = await db_session.get(WebsiteLoginCode, start.login_id)
-    assert row is not None and row.status == "VERIFIED"
+        users_svc = UserService()
+        start = await users_svc.start_whatsapp_web_login(db_session)
+        verified = await users_svc.verify_whatsapp_web_login_code(
+            db_session, user.phone_number, start.code
+        )
+        assert verified is True
+        row = await db_session.get(WebsiteLoginCode, start.login_id)
+        assert row is not None and row.status == "VERIFIED"
+    finally:
+        get_settings.cache_clear()
 
 
 @pytest.mark.asyncio

@@ -207,18 +207,13 @@ async def handle_location_pin(
         )
         return ConversationState.IDLE_MENU
 
-    route = await _ROUTING.compute_safe_route(db, lat, lon, lang=lang)
+    route = await _ROUTING.compute_safe_route(
+        db, user_id=user.id, lat=lat, lon=lon, lang=lang
+    )
     disc = get_disclaimer("guidance_not_navigation", lang)
-    if route.target_location is None:
-        await messaging.send_text(
-            phone,
-            f"No eligible safe harbour found nearby. {disc}",
-        )
-        return ConversationState.IDLE_MENU
-
     helpline_str = ", ".join(f"{h.name}: {h.phone_number}" for h in route.helplines[:2])
     body = (
-        f"Nearest safe harbour: {route.target_location.name} "
+        f"Nearest safe harbour: {route.nearest_safe_location.name} "
         f"({route.distance_km:.1f} km, {route.bearing_deg:.0f} deg).\n"
         f"Helplines: {helpline_str}\n{disc}"
     )

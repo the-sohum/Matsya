@@ -82,6 +82,8 @@ async def handle_onboarding_step(
         if picked not in ("kn", "en", "hi"):
             picked = "kn"
         await _USERS.update_profile(db, user, UserProfileUpdateIn(language=picked))  # type: ignore[arg-type]
+        await db.refresh(user)
+        await db.refresh(session)
         ctx["onboarding_step"] = _STEP_SITE
         session.context_jsonb = ctx
         await _send_site_picker(db, phone, picked, messaging)
@@ -101,6 +103,8 @@ async def handle_onboarding_step(
             return ConversationState.NEW_USER
 
         await _USERS.update_profile(db, user, UserProfileUpdateIn(home_site_id=site.id))
+        await db.refresh(user)
+        await db.refresh(session)
         ctx["home_site_id"] = str(site.id)
         ctx["onboarding_step"] = _STEP_ALERT_TIME
         session.context_jsonb = ctx
@@ -164,6 +168,8 @@ async def handle_onboarding_step(
                     preferred_send_time_ist=time(int(h), int(m)),
                 ),
             )
+            await db.refresh(user)
+            await db.refresh(session)
         ctx.pop("onboarding_step", None)
         session.context_jsonb = ctx
         await messaging.send_text(

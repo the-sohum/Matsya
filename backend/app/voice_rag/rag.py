@@ -25,6 +25,7 @@ from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 
+import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -176,7 +177,46 @@ class GroundedRagService:
             for chunk, doc, _ in relevant
         ]
 
-        api_key = get_settings().ANTHROPIC_API_KEY
+        settings = get_settings()
+        if settings.GEMINI_API_KEY:
+            try:
+                context = "\n\n".join(
+                    f"[{doc.title} — {doc.source_org}]: {chunk.content}"
+                    for chunk, doc, _ in relevant
+                )
+                url = (
+                    f"https://generativelanguage.googleapis.com/v1beta/models/"
+                    f"{settings.GEMINI_MODEL}:generateContent"
+                )
+                async with httpx.AsyncClient(timeout=10.0) as client:
+                    resp = await client.post(
+                        url,
+                        params={"key": settings.GEMINI_API_KEY},
+                        json={
+                            "systemInstruction": {"parts": [{"text": _SYSTEM_PROMPT}]},
+                            "contents": [
+                                {
+                                    "role": "user",
+                                    "parts": [
+                                        {
+                                            "text": (
+                                                f"Question: {query}\n\n"
+                                                f"Official Excerpts:\n{context}"
+                                            )
+                                        }
+                                    ],
+                                }
+                            ],
+                            "generationConfig": {"maxOutputTokens": 350},
+                        },
+                    )
+                    resp.raise_for_status()
+                    data = resp.json()
+                    return data["candidates"][0]["content"]["parts"][0]["text"], citations
+            except Exception as exc:
+                logger.warning("Gemini grounded answer fallback: %s", type(exc).__name__)
+
+        api_key = settings.ANTHROPIC_API_KEY
         if api_key:
             try:
                 from anthropic import AsyncAnthropic
