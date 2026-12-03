@@ -13,3 +13,8 @@
 # DATA NOTES:            Helpline numbers come exclusively from verified seeds or `/admin` updates—never hardcoded defaults in Python.
 # GOTCHAS:               The backend does not initiate phone calls; it only serves verified directory numbers.
 # TODO:                  1) Implement localized read query 2) Implement admin create/update/deactivate methods.
+
+from app.safety.service import HelplineService
+
+__all__ = ["HelplineService"]
+

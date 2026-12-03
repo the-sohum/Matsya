@@ -17,3 +17,6 @@
 # DATA NOTES:            NEVER invent restricted-zone boundaries; only load official gazetted polygons (e.g., naval/port exclusion or protected sanctuaries).
 # GOTCHAS:               `safety/geofence.py` must return an empty result cleanly (never error) when `restricted_zones` has 0 rows.
 # TODO:                  1) Keep `zones: []` empty for initial local boot 2) Obtain official gazetted marine zone shapefiles/GeoJSON if available.
+
+zones: []
+

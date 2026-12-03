@@ -11,3 +11,15 @@
 # DATA NOTES:            Belongs to Track 1 (Advisory & Alerting).
 # GOTCHAS:               All outbound alerts must use deterministic templates—never LLM text.
 # TODO:                  1) Export `router` and `AlertService`.
+
+from app.alerts.models import AlertLog, Subscription
+from app.alerts.router import router
+from app.alerts.service import AlertService
+
+__all__ = [
+    "router",
+    "AlertService",
+    "Subscription",
+    "AlertLog",
+]
+

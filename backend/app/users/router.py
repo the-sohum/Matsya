@@ -37,7 +37,7 @@ CORS is configured on the app in main.py, not here.
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
 
@@ -193,7 +193,7 @@ async def refresh_tokens(body: RefreshTokenIn, db: DbSession) -> TokenPairOut:
 )
 async def logout(user: CurrentUser, db: DbSession) -> None:
     """Sign out on ALL devices by rejecting every token issued so far."""
-    user.tokens_valid_after = datetime.now(timezone.utc)
+    user.tokens_valid_after = datetime.now(UTC)
     await db.commit()
 
 

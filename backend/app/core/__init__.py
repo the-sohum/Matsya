@@ -11,3 +11,27 @@
 # DATA NOTES:            Keep `core/` strictly limited to cross-cutting plumbing—never place domain business logic here.
 # GOTCHAS:               Prevent circular imports between `core/` and domain slices by keeping domain models out of `core/`.
 # TODO:                  1) Export core symbols and define `__all__`.
+
+from typing import Any
+
+from app.core.config import Settings, get_settings
+from app.core.database import Base, async_session_factory, get_db
+
+__all__ = [
+    "Settings",
+    "get_settings",
+    "Base",
+    "get_db",
+    "async_session_factory",
+    "get_current_user",
+    "require_admin_api_key",
+]
+
+
+def __getattr__(name: str) -> Any:
+    if name in ("get_current_user", "require_admin_api_key"):
+        from app.core import dependencies
+
+        return getattr(dependencies, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+

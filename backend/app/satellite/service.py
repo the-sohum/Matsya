@@ -13,7 +13,6 @@ from sqlalchemy import cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.advisory.models import LandingSite
-
 from app.core.exceptions import NotFoundError
 from app.satellite.models import (
     BloomAlert,

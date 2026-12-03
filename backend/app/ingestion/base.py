@@ -20,7 +20,7 @@ import asyncio
 import logging
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 import httpx
@@ -33,7 +33,7 @@ def _ensure_utc(dt: datetime) -> datetime:
     """Require a timezone-aware datetime and normalize it to UTC."""
     if dt.tzinfo is None or dt.utcoffset() is None:
         raise ValueError("Datetime must be timezone-aware (naive datetimes are rejected).")
-    return dt.astimezone(timezone.utc)
+    return dt.astimezone(UTC)
 
 
 class NormalizedForecastRecord(BaseModel):
@@ -48,7 +48,7 @@ class NormalizedForecastRecord(BaseModel):
     current_speed_ms: float | None = Field(default=None, ge=0.0)
     source: str = Field(min_length=1)
     is_official: bool
-    fetched_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    fetched_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
     @field_validator("slot_start", "slot_end", "fetched_at")
     @classmethod

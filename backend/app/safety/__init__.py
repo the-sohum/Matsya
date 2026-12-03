@@ -11,3 +11,17 @@
 # DATA NOTES:            Track 3 relies on PostGIS `SRID 4326` and strictly gates emergency broadcasts on opted-in `ACTIVE` contacts.
 # GOTCHAS:               Every SOS and safe-route output must include regulatory disclaimers (not EPIRB/VHF; guidance, not navigation).
 # TODO:                  1) Export `router` and Track 3 service classes.
+
+from app.safety.router import router
+from app.safety.routing import SafeRoutingService
+from app.safety.service import GeofenceService, HelplineService, SosService, TripService
+
+__all__ = [
+    "router",
+    "SosService",
+    "SafeRoutingService",
+    "TripService",
+    "GeofenceService",
+    "HelplineService",
+]
+

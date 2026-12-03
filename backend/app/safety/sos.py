@@ -14,3 +14,8 @@
 # DATA NOTES:            Store `ST_SetSRID(ST_MakePoint(lon, lat), 4326)` in `sos_events.location`.
 # GOTCHAS:               NEVER message `PENDING`, `DECLINED`, or `REVOKED` contacts. Always return explicit warning that cellular/data coverage is required and SOS is NOT a substitute for EPIRB/VHF.
 # TODO:                  1) Implement `trigger_sos` filtering strictly on `opt_in_status == 'ACTIVE'` 2) Implement `cancel_sos` false-alarm broadcast 3) Attach localized disclaimers.
+
+from app.safety.service import SosService
+
+__all__ = ["SosService"]
+

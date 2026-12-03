@@ -12,3 +12,12 @@
 # DATA NOTES:            Must always pair with `"conditions today, not a guarantee"` localized disclaimer.
 # GOTCHAS:               Do NOT use an ML model for F12; if forecast is missing or invalid, return `UNAVAILABLE` cleanly rather than guessing.
 # TODO:                  1) Normalize wave height, wave period, wind speed, and exposure using `RatingWeightsConfig` 2) Compute weighted sum and band to `Calm`/`Moderate`/`Rough`.
+
+from app.advisory.rules import ConditionRating, RatingResult, compute_site_rating
+
+__all__ = [
+    "ConditionRating",
+    "RatingResult",
+    "compute_site_rating",
+]
+

@@ -19,3 +19,232 @@
 # GOTCHAS:               If `status_cache` is missing or older than `MAX_FORECAST_AGE_H`, MUST emit localized `NO_DATA`—never guess safety from RAG or satellite layers.
 # TODO:                  1) Implement status/EO/RAG Q&A handler 2) Implement F24 SOS interactive menu & F18 contact add/remove/opt-in
 #                        3) Implement F19 location-pin safe-route response and F16 SOS trigger/cancel.
+
+from __future__ import annotations
+
+from typing import Any
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.advisory.templates import get_disclaimer
+from app.core.protocols import InteractiveButton, ListRow, ListSection, MessagingProvider
+from app.safety.routing import SafeRoutingService
+from app.safety.schemas import SosTriggerIn
+from app.safety.service import HelplineService, SosService
+from app.users.models import User
+from app.users.schemas import EmergencyContactCreateIn
+from app.users.service import UserService
+from app.voice_rag.service import VoiceRagAssistantService
+from app.whatsapp.models import SessionState as ConversationState
+from app.whatsapp.models import WhatsAppSession
+
+_VOICE_RAG = VoiceRagAssistantService()
+_HELPLINES = HelplineService()
+_ROUTING = SafeRoutingService()
+_SOS = SosService()
+_USERS = UserService()
+
+SOS_HELPLINES = "SOS_HELPLINES"
+SOS_CONTACTS = "SOS_CONTACTS"
+SOS_SAFE_ROUTE = "SOS_SAFE_ROUTE"
+SOS_TRIGGER = "SOS_TRIGGER"
+SOS_CANCEL = "SOS_CANCEL"
+MENU_BACK = "MENU"
+
+
+async def handle_safety_qa(
+    db: AsyncSession,
+    user: User,
+    msg_text: str,
+    reply_as_voice: bool,
+    messaging: MessagingProvider,
+) -> None:
+    """Answer safety, fish-zone, bloom, or RAG questions via VoiceRagAssistantService."""
+    phone = user.phone_number or ""
+    lang = user.language or "kn"
+    result = await _VOICE_RAG.handle_text_query(
+        db,
+        msg_text,
+        lang=lang,
+        channel="WHATSAPP",
+        user=user,
+        site_id=user.home_site_id,
+        with_tts=reply_as_voice,
+    )
+    await messaging.send_text(phone, result.answer[:1000])
+
+
+async def send_sos_menu(
+    phone: str, lang: str, messaging: MessagingProvider
+) -> None:
+    """Send interactive SOS & safety assistance menu."""
+    del lang
+    sections = [
+        ListSection(
+            title="Safety & SOS",
+            rows=[
+                ListRow(id=SOS_HELPLINES, title="Coast Guard / Helplines"),
+                ListRow(id=SOS_SAFE_ROUTE, title="Route to Safe Harbour"),
+                ListRow(id=SOS_CONTACTS, title="Emergency Contacts"),
+                ListRow(id=SOS_TRIGGER, title="Send SOS Alert Now"),
+                ListRow(id=SOS_CANCEL, title="Cancel Active SOS"),
+                ListRow(id=MENU_BACK, title="Back to Main Menu"),
+            ],
+        )
+    ]
+    await messaging.send_interactive_list(
+        phone,
+        "Emergency & Safety Menu. Choose an option:",
+        "Open Menu",
+        sections,
+    )
+
+
+async def handle_sos_menu_selection(
+    db: AsyncSession,
+    session: WhatsAppSession,
+    user: User,
+    selection_id: str,
+    messaging: MessagingProvider,
+) -> ConversationState:
+    """Handle interactive SOS menu actions and safe-route prompts."""
+    phone = user.phone_number or ""
+    lang = user.language or "kn"
+    ctx: dict[str, Any] = dict(session.context_jsonb or {})
+    sel = selection_id.strip()
+
+    if sel == MENU_BACK:
+        ctx.pop("awaiting_sos_pin", None)
+        ctx.pop("awaiting_contact_add", None)
+        session.context_jsonb = ctx
+        return ConversationState.IDLE_MENU
+
+    if sel == SOS_HELPLINES:
+        helplines = await _HELPLINES.list_active_helplines(db, lang=lang)
+        lines = [f"- {h.name}: {h.phone_number}" for h in helplines[:5]]
+        body = "Official Helplines:\n" + ("\n".join(lines) if lines else "1554 (Coast Guard), 1093 (Coastal Police)")
+        await messaging.send_text(phone, body)
+        return ConversationState.SOS_MENU
+
+    if sel == SOS_SAFE_ROUTE:
+        ctx["awaiting_sos_pin"] = False
+        session.context_jsonb = ctx
+        await messaging.send_text(
+            phone,
+            "Please share your GPS location pin using WhatsApp's Location attachment.",
+        )
+        return ConversationState.AWAITING_SAFE_ROUTE_PIN
+
+    if sel == SOS_TRIGGER:
+        ctx["awaiting_sos_pin"] = True
+        session.context_jsonb = ctx
+        await messaging.send_text(
+            phone,
+            "Share your GPS location pin now to broadcast SOS to your active emergency contacts.",
+        )
+        return ConversationState.AWAITING_SAFE_ROUTE_PIN
+
+    if sel == SOS_CANCEL:
+        ctx.pop("awaiting_sos_pin", None)
+        session.context_jsonb = ctx
+        await messaging.send_text(
+            phone,
+            "If you triggered an SOS in the web app, cancel it there or contact your family directly.",
+        )
+        return ConversationState.SOS_MENU
+
+    if sel == SOS_CONTACTS:
+        ctx["awaiting_contact_add"] = True
+        session.context_jsonb = ctx
+        await messaging.send_text(
+            phone,
+            "To add an emergency contact, reply with: Name, +91XXXXXXXXXX",
+        )
+        return ConversationState.SOS_MENU
+
+    if ctx.get("awaiting_contact_add") and "," in sel:
+        name_part, phone_part = [p.strip() for p in sel.split(",", 1)]
+        await _USERS.add_emergency_contact(
+            db,
+            user,
+            EmergencyContactCreateIn(name=name_part, phone_number=phone_part),
+            messaging=messaging,
+        )
+        ctx.pop("awaiting_contact_add", None)
+        session.context_jsonb = ctx
+        await messaging.send_text(
+            phone,
+            f"Opt-in request sent to {name_part}. They must reply YES to become active.",
+        )
+        return ConversationState.SOS_MENU
+
+    await send_sos_menu(phone, lang, messaging)
+    return ConversationState.SOS_MENU
+
+
+async def handle_location_pin(
+    db: AsyncSession,
+    session: WhatsAppSession,
+    user: User,
+    lat: float,
+    lon: float,
+    messaging: MessagingProvider,
+) -> ConversationState:
+    """Handle GPS location pins for either SOS broadcast or safe-harbour routing."""
+    phone = user.phone_number or ""
+    lang = user.language or "kn"
+    ctx: dict[str, Any] = dict(session.context_jsonb or {})
+
+    if ctx.pop("awaiting_sos_pin", False):
+        session.context_jsonb = ctx
+        sos_out = await _SOS.trigger_sos(
+            db, user, SosTriggerIn(lat=lat, lon=lon), messaging=messaging
+        )
+        disc = get_disclaimer("not_epirb_vhf", lang)
+        await messaging.send_text(
+            phone,
+            f"SOS sent to {sos_out.notified_contacts_count} active contact(s).\n{disc}",
+        )
+        return ConversationState.IDLE_MENU
+
+    route = await _ROUTING.compute_safe_route(db, lat, lon, lang=lang)
+    disc = get_disclaimer("guidance_not_navigation", lang)
+    if route.target_location is None:
+        await messaging.send_text(
+            phone,
+            f"No eligible safe harbour found nearby. {disc}",
+        )
+        return ConversationState.IDLE_MENU
+
+    helpline_str = ", ".join(f"{h.name}: {h.phone_number}" for h in route.helplines[:2])
+    body = (
+        f"Nearest safe harbour: {route.target_location.name} "
+        f"({route.distance_km:.1f} km, {route.bearing_deg:.0f} deg).\n"
+        f"Helplines: {helpline_str}\n{disc}"
+    )
+    await messaging.send_interactive_buttons(
+        phone,
+        body,
+        [InteractiveButton(id=MENU_BACK, title="Main Menu")],
+    )
+    return ConversationState.IDLE_MENU
+
+
+async def handle_contact_opt_in_reply(
+    db: AsyncSession,
+    phone: str,
+    text: str,
+    messaging: MessagingProvider,
+) -> bool:
+    """Handle YES/NO/STOP opt-in replies from invited emergency contacts."""
+    handled = await _USERS.handle_contact_opt_in_reply(db, phone, text)
+    if handled:
+        upper = text.strip().upper()
+        reply = (
+            "You are now ACTIVE as an emergency contact."
+            if upper in ("YES", "CONTACT_OPTIN_YES")
+            else "Your emergency contact preference has been updated."
+        )
+        await messaging.send_text(phone, reply)
+    return handled
+
