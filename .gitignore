@@ -55,3 +55,9 @@ audio_cache/
 .DS_Store
 Thumbs.db
 
+node_modules/
+frontend/node_modules/
+.env
+backend/.env
+__pycache__/
+venv/
