@@ -20,6 +20,7 @@ from app.safety.router import router as safety_router
 from app.satellite.router import router as satellite_router
 from app.users.router import router as users_router
 from app.voice_rag.router import router as voice_rag_router
+from app.whatsapp.client import build_messaging_provider
 
 
 @asynccontextmanager
@@ -49,11 +50,12 @@ def create_app() -> FastAPI:
     application.add_middleware(
         CORSMiddleware,
         allow_origins=settings.CORS_ORIGINS,
-        allow_origin_regex=r"https://.*\.vercel\.app",
+        allow_origin_regex=r"^(https://.*\.vercel\.app|http://(localhost|127\.0\.0\.1):(3000|4173|5173))$",
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    application.state.messaging = build_messaging_provider(settings)
     register_exception_handlers(application)
 
     @application.get("/health", tags=["health"])

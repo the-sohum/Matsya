@@ -90,11 +90,16 @@ class _OutputModel(BaseModel):
 # --- Authentication ---------------------------------------------------------
 
 
+class WebLoginStartIn(_InputModel):
+    phone: str | None = None
+
+
 class WebLoginStartOut(_OutputModel):
     login_id: UUID
     code: str
     whatsapp_deep_link: str
     expires_at: datetime
+    otp_sent: bool = False
 
 
 class WebLoginStatusOut(_OutputModel):
@@ -117,6 +122,18 @@ class WebLoginStatusOut(_OutputModel):
         elif self.access_token is not None or self.refresh_token is not None:
             raise ValueError("Tokens are only allowed when status is VERIFIED.")
         return self
+
+
+class DevWhatsappVerifyIn(_InputModel):
+    code: str = Field(min_length=4, max_length=32)
+    phone_number: PhoneNumber = "+919800000001"
+
+
+class DevWhatsappVerifyOut(_OutputModel):
+    verified: bool = True
+    access_token: str | None = Field(default=None, repr=False)
+    refresh_token: str | None = Field(default=None, repr=False)
+    token_type: str = "bearer"
 
 
 class RefreshTokenIn(_InputModel):

@@ -490,8 +490,11 @@ class UserService:
 
     # --- Web login ----------------------------------------------------------
 
-    async def start_whatsapp_web_login(self, db: AsyncSession) -> WebLoginStartOut:
-        business_number = get_settings().WHATSAPP_BUSINESS_NUMBER
+    async def start_whatsapp_web_login(
+        self, db: AsyncSession, phone_number: str | None = None
+    ) -> WebLoginStartOut:
+        settings = get_settings()
+        business_number = settings.WHATSAPP_BUSINESS_NUMBER or settings.TWILIO_WHATSAPP_FROM
         if not business_number:
             raise ExternalProviderError(
                 "WhatsApp login is not configured.", http_status=503
@@ -508,12 +511,32 @@ class UserService:
         await db.commit()
         await db.refresh(login)
 
+        otp_sent = False
+        if phone_number:
+            from app.services.twilio_service import TwilioMessagingService
+
+            twilio_svc = TwilioMessagingService(settings)
+            if twilio_svc.is_configured:
+                try:
+                    await twilio_svc.send_whatsapp(
+                        phone_number,
+                        f"Matsya Coastal Safety login code: {code}\n"
+                        f"Reply with LOGIN {code} or tap Verify in the app.",
+                    )
+                    otp_sent = True
+                except Exception as exc:
+                    logger.warning(
+                        "Outbound Twilio WhatsApp login skipped (%s); deep link remains valid.",
+                        type(exc).__name__,
+                    )
+
         number = "".join(ch for ch in business_number if ch.isdigit())
         return WebLoginStartOut(
             login_id=login.id,
             code=code,
             whatsapp_deep_link=f"https://wa.me/{number}?text={quote('LOGIN ' + code)}",
             expires_at=login.expires_at,
+            otp_sent=otp_sent,
         )
 
     async def verify_whatsapp_web_login_code(
@@ -547,6 +570,39 @@ class UserService:
         login.status = "VERIFIED"
         await db.commit()
         return True
+
+    async def dev_verify_and_issue_tokens(
+        self, db: AsyncSession, phone_number: str, code: str
+    ) -> WebLoginStatusOut | None:
+        """Verify login code in PostgreSQL and issue JWT tokens directly in local dev."""
+        phone = normalize_phone_number(phone_number)
+        login = await db.scalar(
+            select(WebsiteLoginCode)
+            .where(
+                WebsiteLoginCode.code_hash == hash_otp_code(code.strip().upper()),
+                WebsiteLoginCode.status == "PENDING",
+                WebsiteLoginCode.expires_at > _now(),
+            )
+            .with_for_update()
+        )
+        if login is None:
+            await db.rollback()
+            return None
+        user, _ = await self._find_or_add_user(db, phone)
+        if not user.is_active:
+            await db.rollback()
+            return None
+        login.user_id = user.id
+        login.phone_number = phone
+        login.verified_at = _now()
+        login.status = "CONSUMED"
+        tokens = WebLoginStatusOut(
+            status="VERIFIED",
+            access_token=create_access_token(user.id),
+            refresh_token=create_refresh_token(user.id),
+        )
+        await db.commit()
+        return tokens
 
     async def poll_whatsapp_web_login(
         self, db: AsyncSession, login_id: UUID

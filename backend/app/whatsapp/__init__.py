@@ -12,13 +12,13 @@
 # GOTCHAS:               Never allow Track 4 handlers to compute safety status directly; always call Track 1/2/3 services.
 # TODO:                  1) Export `webhook_router`, `WhatsAppCloudClient`, and `WhatsAppStateMachine`.
 
-from app.whatsapp.client import TwilioSmsFallback, WhatsAppCloudClient
+from app.whatsapp.client import TwilioMessagingAdapter, TwilioSmsFallback
 from app.whatsapp.state_machine import WhatsAppStateMachine
 from app.whatsapp.webhook import router as webhook_router
 
 __all__ = [
     "webhook_router",
-    "WhatsAppCloudClient",
+    "TwilioMessagingAdapter",
     "TwilioSmsFallback",
     "WhatsAppStateMachine",
 ]

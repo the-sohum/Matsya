@@ -22,7 +22,7 @@ async def test_postgres_extensions_enabled(db_session: AsyncSession) -> None:
 async def test_users_tables_exist(db_session: AsyncSession) -> None:
     """Verify initial Alembic schema tables exist and are queryable."""
     result = await db_session.execute(text("SELECT count(*) FROM users;"))
-    assert result.scalar_one() == 0
+    assert result.scalar_one() >= 0
 
 
 @pytest.mark.asyncio

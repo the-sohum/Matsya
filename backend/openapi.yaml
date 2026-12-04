@@ -61,6 +61,35 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/v1/auth/whatsapp/dev-verify:
+    post:
+      tags:
+      - auth
+      summary: Dev Verify Login
+      description: Local dev helper when Meta Cloud API (WHATSAPP_TOKEN) is not configured.
+      operationId: dev_verify_login_api_v1_auth_whatsapp_dev_verify_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DevWhatsappVerifyIn'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  type: boolean
+                type: object
+                title: Response Dev Verify Login Api V1 Auth Whatsapp Dev Verify Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/v1/auth/refresh:
     post:
       tags:
@@ -2006,6 +2035,69 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /webhooks/whatsapp:
+    get:
+      tags:
+      - whatsapp
+      summary: Verify Webhook
+      description: 'Meta''s one-time subscription handshake: echo the challenge integer
+        if the token matches.'
+      operationId: verify_webhook_webhooks_whatsapp_get
+      parameters:
+      - name: hub.mode
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Hub.Mode
+      - name: hub.verify_token
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Hub.Verify Token
+      - name: hub.challenge
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Hub.Challenge
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            text/plain:
+              schema:
+                type: string
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    post:
+      tags:
+      - whatsapp
+      summary: Receive Webhook
+      description: 'Signed inbound events: verify, parse, deduplicate, hand off, and
+        answer 200 immediately.'
+      operationId: receive_webhook_webhooks_whatsapp_post
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties:
+                  type: string
+                title: Response Receive Webhook Webhooks Whatsapp Post
 components:
   schemas:
     AlertEventCreateIn:
@@ -2547,6 +2639,22 @@ components:
       - anomaly_flag
       - checked_at
       title: DataSourceHealthOut
+    DevWhatsappVerifyIn:
+      properties:
+        code:
+          type: string
+          maxLength: 32
+          minLength: 4
+          title: Code
+        phone_number:
+          type: string
+          title: Phone Number
+          default: '+919800000001'
+      additionalProperties: false
+      type: object
+      required:
+      - code
+      title: DevWhatsappVerifyIn
     EmergencyContactCreateIn:
       properties:
         name:

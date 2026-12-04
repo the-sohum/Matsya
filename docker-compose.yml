@@ -52,9 +52,10 @@ services:
       - .env
     environment:
       TZ: Asia/Kolkata
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@db:5432/${POSTGRES_DB:-fisherman}
       AUDIO_CACHE_DIR: ${AUDIO_CACHE_DIR:-/app/audio_cache}
     ports:
-      - "8001:8000"
+      - "8000:8000"
     volumes:
       - audio_cache:/app/audio_cache
     command: >

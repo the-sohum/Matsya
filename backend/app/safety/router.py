@@ -183,3 +183,19 @@ async def list_helplines(
 ) -> list[HelplineOut]:
     """List verified official emergency helpline numbers."""
     return await helpline_service.list_active_helplines(db, lang=lang)
+
+
+@router.post("/broadcast")
+async def broadcast_coastal_alert(
+    message: str = Query(min_length=1, max_length=1000),
+    phone_numbers: list[str] = Query(default=[]),
+) -> dict[str, object]:
+    """Dispatch coastal advisory broadcast via TwilioMessagingService (WhatsApp + SMS fallback)."""
+    from app.services.twilio_service import TwilioMessagingService
+
+    twilio_svc = TwilioMessagingService()
+    results = []
+    for phone in phone_numbers:
+        res = await twilio_svc.send_alert(phone, message, channel="both")
+        results.append({"phone_suffix": phone[-4:], **res})
+    return {"dispatched_count": len(results), "results": results}

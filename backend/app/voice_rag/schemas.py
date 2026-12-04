@@ -25,7 +25,7 @@ class TtsRequestIn(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
     text: str = Field(min_length=1, max_length=4000)
-    language: Literal["kn", "en", "hi"]
+    language: SupportedRagLanguage
 
 
 class TtsResponseOut(_SchemaBase):
@@ -97,12 +97,15 @@ class ChatQueryIn(BaseModel):
     language: SupportedRagLanguage | None = None
     site_id: UUID | None = None
     session_id: UUID | None = None
+    lat: float | None = Field(default=None, ge=-90.0, le=90.0)
+    lon: float | None = Field(default=None, ge=-180.0, le=180.0)
 
 
 class ChatAnswerOut(_SchemaBase):
     session_id: UUID
     answer: str
     intent: str
+    transcript: str | None = None
     citations: list[CitationOut] = Field(default_factory=list)
     is_deterministic_status: bool
     audio_url: str | None = None
