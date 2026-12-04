@@ -3,6 +3,7 @@ import { MapContainer, Marker, Popup, TileLayer, useMap } from 'react-leaflet';
 import { BellRing, RefreshCw, ShieldAlert, AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import {
+  broadcastCoastalAlert,
   extractApiError,
   fetchLandingSites,
   fetchSiteStatus,
@@ -97,6 +98,9 @@ export const ShoreDashboardPage: React.FC = () => {
 
   const handleBroadcastAlert = async () => {
     setToastMsg(t.shoreToastSent);
+    broadcastCoastalAlert(t.shoreToastSent).catch(() => {
+      // Non-blocking in offline/demo mode
+    });
     try {
       const tts = await synthesizeAssistantSpeech(t.shoreToastSent, lang);
       const url = resolveBackendAudioUrl(tts.audio_url);

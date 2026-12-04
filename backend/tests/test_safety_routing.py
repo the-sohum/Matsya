@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from geoalchemy2 import WKTElement
 from httpx import AsyncClient
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.advisory.models import LandingSite, StatusCache
@@ -58,6 +58,8 @@ async def test_restricted_zone_empty_and_populated_geofence(
 async def test_safe_route_avoids_no_go_and_uses_geodesic_fallback(
     db_session: AsyncSession, async_client: AsyncClient
 ) -> None:
+    await db_session.execute(delete(SafeLocation))
+    await db_session.execute(delete(Helpline))
     now = datetime.now(UTC)
     no_go_site = LandingSite(
         code="KAR_NOGO_TEST",

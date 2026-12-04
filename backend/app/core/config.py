@@ -7,7 +7,7 @@
 #     * Database: `DATABASE_URL: str`
 #     * Security/Auth: `JWT_SECRET: str`, `JWT_ALGORITHM: str`, `ACCESS_TOKEN_EXPIRE_MINUTES: int`, `ADMIN_API_KEY: str`
 #     * LLM & RAG: `ANTHROPIC_API_KEY: str | None`, `EMBEDDING_MODEL: str`, `EMBEDDING_DIM: int`
-#     * Speech/Translation: `BHASHINI_USER_ID: str | None`, `BHASHINI_API_KEY: str | None`, `AUDIO_CACHE_DIR: str`
+#     * Speech/Translation/AI: `SARVAM_API_KEY: str | None`, `SARVAM_CHAT_MODEL: str`, `SARVAM_STT_MODEL: str`, `SARVAM_TTS_MODEL: str`, `AUDIO_CACHE_DIR: str`
 #     * WhatsApp & SMS: `WHATSAPP_TOKEN: str | None`, `WHATSAPP_PHONE_NUMBER_ID: str | None`, `WHATSAPP_VERIFY_TOKEN: str | None`, `WHATSAPP_APP_SECRET: str | None`,
 #       `TWILIO_ACCOUNT_SID: str | None`, `TWILIO_AUTH_TOKEN: str | None`, `TWILIO_FROM: str | None`
 #     * Earth Observation: `COPERNICUS_MARINE_USER: str | None`, `COPERNICUS_MARINE_PASSWORD: str | None`, `MOSDAC_USER: str | None`, `MOSDAC_PASSWORD: str | None`
@@ -66,23 +66,21 @@ class Settings(BaseSettings):
     EMBEDDING_MODEL: str
     EMBEDDING_DIM: int
 
-    # --- Speech / Translation ---
-    BHASHINI_USER_ID: str | None = None
-    BHASHINI_API_KEY: str | None = None
+    # --- Speech / Translation / AI (Sarvam AI) ---
+    SARVAM_API_KEY: str | None = Field(default=None, repr=False)
+    SARVAM_CHAT_MODEL: str = "sarvam-105b-conversations"
+    SARVAM_STT_MODEL: str = "saaras:v3"
+    SARVAM_TTS_MODEL: str = "bulbul:v3"
     AUDIO_CACHE_DIR: str = "./data/audio_cache"
 
-    # --- WhatsApp & SMS ---
-    # The bot's public number with country code, used in web login links.
-    WHATSAPP_BUSINESS_NUMBER: str | None = None
-    WHATSAPP_TOKEN: str | None = None
-    WHATSAPP_PHONE_NUMBER_ID: str | None = None
-    WHATSAPP_VERIFY_TOKEN: str | None = None
-    WHATSAPP_APP_SECRET: str | None = None
+    # --- Messaging (Twilio WhatsApp & SMS) ---
+    WHATSAPP_BUSINESS_NUMBER: str | None = "+14155238886"
     TWILIO_ACCOUNT_SID: str | None = None
-    TWILIO_AUTH_TOKEN: str | None = None
-    TWILIO_FROM: str | None = None
-    WHATSAPP_GRAPH_BASE_URL: str | None = None      # TODO: confirm (Meta Graph API host)
-    WHATSAPP_GRAPH_API_VERSION: str | None = None   # TODO: confirm (version string Meta currently supports)
+    TWILIO_AUTH_TOKEN: str | None = Field(default=None, repr=False)
+    TWILIO_SMS_FROM: str | None = None
+    TWILIO_WHATSAPP_FROM: str | None = "whatsapp:+14155238886"
+    TWILIO_FROM: str | None = None  # Legacy SMS alias fallback
+    DEFAULT_TEST_WHATSAPP_TO: str | None = "+918867767385"
     # --- Earth Observation ---
     COPERNICUS_MARINE_USER: str | None = None
     COPERNICUS_MARINE_PASSWORD: str | None = None
@@ -90,6 +88,8 @@ class Settings(BaseSettings):
     MOSDAC_PASSWORD: str | None = None
 
     # --- Safety & Behaviour (no invented defaults for operational thresholds) ---
+    APP_ENV: str = "development"
+    DEBUG: bool = True
     MAX_FORECAST_AGE_H: int = Field(gt=0)
     TRIP_GRACE_MINUTES: int = Field(ge=0)
     NUMBER_CHANGE_COOLING_OFF_H: int = Field(gt=0)

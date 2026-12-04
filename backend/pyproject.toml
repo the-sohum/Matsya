@@ -50,6 +50,7 @@ dependencies = [
 
     # --- LLM / embeddings / messaging ---
     "anthropic>=0.40",
+    "sarvamai>=0.1",
     "sentence-transformers>=3.0",
     "twilio>=9.0",
 ]

@@ -1,62 +1,27 @@
-# FILE:                  backend/app/whatsapp/webhook.py
-# PURPOSE:               FastAPI `/webhooks/whatsapp` router handling Meta Cloud API verification (`GET`) and signed inbound events (`POST`) with deduplication.
-# FEATURES:              WhatsApp channel gateway (F22-F26)
-# TECH:                  FastAPI `APIRouter`, `BackgroundTasks`, `core/security.py` (`verify_whatsapp_signature`), `whatsapp_message_log` deduplication.
-# CONTENTS TO IMPLEMENT:
-#   - `GET /webhooks/whatsapp`: verifies `hub.mode == "subscribe"` and `hub.verify_token == settings.WHATSAPP_VERIFY_TOKEN`, returns integer `hub.challenge`
-#   - `POST /webhooks/whatsapp`:
-#     1. Read raw body bytes and validate `X-Hub-Signature-256` against `WHATSAPP_APP_SECRET` (403 on mismatch)
-#     2. Parse `MetaWebhookPayload` and extract `InboundWhatsAppMessage` items
-#     3. Deduplicate each `wa_message_id` atomically against `whatsapp_message_log` (`INSERT ... ON CONFLICT DO NOTHING`)
-#     4. Enqueue `WhatsAppStateMachine.handle_inbound(...)` in `BackgroundTasks` (opening an independent DB session) and immediately return `200 OK`
-# INPUTS:                Meta Cloud API HTTP GET/POST webhook requests.
-# OUTPUTS:               Challenge integer or immediate `200 OK` acknowledgement; asynchronous FSM execution.
-# CONNECTS TO:           app/core/security.py, app/core/database.py, app/whatsapp/models.py, app/whatsapp/schemas.py, app/whatsapp/state_machine.py, app/main.py.
-# DATA NOTES:            Meta requires fast `< 5s` HTTP 200 responses or it retries the webhook aggressively.
-# GOTCHAS:               NEVER pass the request-scoped `db: AsyncSession` into `BackgroundTasks` (it closes when HTTP 200 returns); always open a fresh session from `async_session_factory()` inside the background task.
-# TODO:                  1) Implement GET verification challenge 2) Implement POST HMAC signature check, `wa_message_id` DB dedup, and background task handoff.
-#
-# ---- EXTRA NOTES (added during implementation) ----
-#   * The HMAC-SHA256 check is written locally (`_valid_signature`) instead of calling `core/security.py`, because that
-#     file's `verify_whatsapp_signature` signature has not been shown. Swap it in if you prefer one shared implementation.
-#   * Fail closed: a missing `WHATSAPP_APP_SECRET`/`WHATSAPP_VERIFY_TOKEN` rejects the request (403). Local simulation
-#     scripts must sign their body with the same secret.
-#   * The router declares the full path `/webhooks/whatsapp`, so `main.py` must include it WITHOUT an extra prefix.
-#   * A correctly signed body that does not parse is acknowledged with 200 and dropped (a retry could never fix it).
-#     A database failure during dedup returns 500 on purpose, so Meta retries and the message is not lost.
-#   * Each webhook call becomes ONE background task that handles its messages in order, each with its own DB session.
-#   * Messages are claimed in `whatsapp_message_log` before processing. If processing then crashes, Meta will not
-#     retry; the state machine sends the user a generic "please try again" reply instead.
-#   * Status callbacks (sent/delivered/read) contain no messages and are simply acknowledged.
-#   * TODO: pass the real STT/TTS providers from `voice_rag/speech.py` into `build_state_machine()` (their names are not
-#     known yet). Without them, voice notes get a polite "send text" reply. Also pass kn/hi SOS keywords there.
-
-"""Meta WhatsApp Cloud API webhook endpoints."""
+"""Twilio WhatsApp & SMS inbound webhook endpoints."""
 
 from __future__ import annotations
 
-import hashlib
-import hmac
 import logging
+import re
+from datetime import UTC, datetime
 from functools import lru_cache
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request
-from fastapi.responses import PlainTextResponse
-from pydantic import ValidationError
+from fastapi import APIRouter, BackgroundTasks, Depends, Request
+from fastapi.responses import Response
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from twilio.request_validator import RequestValidator
 
 from app.core.config import get_settings
 from app.core.database import async_session_factory, get_db
-from app.core.exceptions import AuthorizationError, ValidationDomainError
+from app.core.exceptions import AuthorizationError
 from app.core.protocols import MessagingProvider
+from app.services.twilio_service import normalize_e164
+from app.users.service import UserService
 from app.whatsapp.client import build_messaging_provider
 from app.whatsapp.models import MessageDirection, WhatsAppMessageLog
-from app.whatsapp.schemas import (
-    InboundWhatsAppMessage,
-    MetaWebhookPayload,
-    extract_inbound_messages,
-)
+from app.whatsapp.schemas import InboundWhatsAppMessage
 from app.whatsapp.state_machine import WhatsAppStateMachine
 
 logger = logging.getLogger(__name__)
@@ -65,12 +30,17 @@ __all__ = ["router"]
 
 router = APIRouter(tags=["whatsapp"])
 
-SIGNATURE_HEADER = "X-Hub-Signature-256"
+TWILIO_SIGNATURE_HEADER = "X-Twilio-Signature"
+_EMPTY_TWIML = '<?xml version="1.0" encoding="UTF-8"?><Response></Response>'
+_VERIFIED_TWIML = (
+    '<?xml version="1.0" encoding="UTF-8"?>'
+    "<Response><Message>"
+    "Matsya Coastal Safety: Verified! Return to the app to continue."
+    "</Message></Response>"
+)
+_LOGIN_CODE_RE = re.compile(r"^\s*(?:LOGIN\s+)?([A-Za-z0-9]{8})\s*$", re.IGNORECASE)
 
 
-# --------------------------------------------------------------------------------------
-# Shared singletons (built lazily so importing this module needs no credentials)
-# --------------------------------------------------------------------------------------
 @lru_cache
 def get_messaging_provider() -> MessagingProvider:
     return build_messaging_provider()
@@ -78,23 +48,38 @@ def get_messaging_provider() -> MessagingProvider:
 
 @lru_cache
 def build_state_machine() -> WhatsAppStateMachine:
-    # TODO: wire stt=/tts= from voice_rag/speech.py and sos_keywords= (kn/hi) once those are decided.
     return WhatsAppStateMachine()
 
 
-# --------------------------------------------------------------------------------------
-# Helpers
-# --------------------------------------------------------------------------------------
-def _valid_signature(raw_body: bytes, header: str | None, secret: str) -> bool:
-    """Check `X-Hub-Signature-256: sha256=<hex>` (HMAC-SHA256 of the raw body, keyed with the app secret)."""
-    if not header or not header.startswith("sha256="):
+def _reconstruct_public_url(request: Request) -> str:
+    """Reconstruct Twilio-signed public URL behind ngrok/reverse proxies."""
+    proto = request.headers.get("X-Forwarded-Proto", "").split(",")[0].strip()
+    host = request.headers.get("X-Forwarded-Host", "").split(",")[0].strip()
+    if proto and host:
+        base = f"{proto}://{host}{request.url.path}"
+        return f"{base}?{request.url.query}" if request.url.query else base
+    return str(request.url)
+
+
+def _validate_twilio_signature(
+    request: Request, form_params: dict[str, str], auth_token: str | None
+) -> bool:
+    """Validate X-Twilio-Signature using Twilio's RequestValidator when configured."""
+    if not auth_token:
+        return True
+    signature = request.headers.get(TWILIO_SIGNATURE_HEADER)
+    if not signature:
         return False
-    expected = hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
-    return hmac.compare_digest(expected.encode("ascii"), header[len("sha256="):].strip().encode("utf-8"))
+    validator = RequestValidator(auth_token)
+    public_url = _reconstruct_public_url(request)
+    if validator.validate(public_url, form_params, signature):
+        return True
+    raw_url = str(request.url)
+    return raw_url != public_url and bool(validator.validate(raw_url, form_params, signature))
 
 
 async def _claim_message(db: AsyncSession, msg: InboundWhatsAppMessage) -> bool:
-    """Atomically record the message. False means it was already seen (Meta retry or duplicate)."""
+    """Atomically claim MessageSid to prevent duplicate processing on webhook retries."""
     statement = (
         pg_insert(WhatsAppMessageLog)
         .values(
@@ -112,7 +97,6 @@ async def _claim_message(db: AsyncSession, msg: InboundWhatsAppMessage) -> bool:
 
 
 async def _process_messages(messages: list[InboundWhatsAppMessage]) -> None:
-    """Background task. Opens its OWN session per message; never reuses the request's session."""
     machine = build_state_machine()
     messaging = get_messaging_provider()
     for msg in messages:
@@ -120,56 +104,79 @@ async def _process_messages(messages: list[InboundWhatsAppMessage]) -> None:
             async with async_session_factory() as db:
                 await machine.handle_inbound(db, msg, messaging)
         except Exception:
-            logger.exception("WhatsApp message processing failed (wa_message_id=%s)", msg.wa_message_id)
-
-
-# --------------------------------------------------------------------------------------
-# Endpoints
-# --------------------------------------------------------------------------------------
-@router.get("/webhooks/whatsapp", response_class=PlainTextResponse)
-async def verify_webhook(
-    hub_mode: str | None = Query(default=None, alias="hub.mode"),
-    hub_verify_token: str | None = Query(default=None, alias="hub.verify_token"),
-    hub_challenge: str | None = Query(default=None, alias="hub.challenge"),
-) -> PlainTextResponse:
-    """Meta's one-time subscription handshake: echo the challenge integer if the token matches."""
-    expected = get_settings().WHATSAPP_VERIFY_TOKEN
-    if (
-        hub_mode != "subscribe"
-        or not expected
-        or not hub_verify_token
-        or not hmac.compare_digest(hub_verify_token.encode("utf-8"), expected.encode("utf-8"))
-    ):
-        raise AuthorizationError("Webhook verification failed.")
-    try:
-        challenge = int(hub_challenge or "")
-    except ValueError as exc:
-        raise ValidationDomainError("hub.challenge must be an integer.") from exc
-    return PlainTextResponse(str(challenge))
+            logger.exception(
+                "Inbound Twilio message handling failed (message_sid=%s)", msg.wa_message_id
+            )
 
 
 @router.post("/webhooks/whatsapp")
-async def receive_webhook(
+async def receive_twilio_webhook(
     request: Request,
     background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
-) -> dict[str, str]:
-    """Signed inbound events: verify, parse, deduplicate, hand off, and answer 200 immediately."""
-    secret = get_settings().WHATSAPP_APP_SECRET
-    raw_body = await request.body()  # the signature covers the exact bytes, so read them before any parsing
-    if not secret or not _valid_signature(raw_body, request.headers.get(SIGNATURE_HEADER), secret):
-        raise AuthorizationError("Invalid webhook signature.")
+) -> Response:
+    """Receive Twilio application/x-www-form-urlencoded WhatsApp/SMS webhook."""
+    form = await request.form()
+    params: dict[str, str] = {str(k): str(v) for k, v in form.items()}
 
-    try:
-        payload = MetaWebhookPayload.model_validate_json(raw_body)
-        messages = extract_inbound_messages(payload)
-    except ValidationError:
-        logger.warning("Ignoring a signed WhatsApp webhook with an unparseable body.")
-        return {"status": "ignored"}
+    settings = get_settings()
+    if not _validate_twilio_signature(request, params, settings.TWILIO_AUTH_TOKEN):
+        raise AuthorizationError("Invalid Twilio webhook signature.")
 
-    fresh = [msg for msg in messages if await _claim_message(db, msg)]
+    message_sid = params.get("MessageSid") or params.get("SmsMessageSid") or ""
+    raw_from = params.get("From") or ""
+    if not message_sid or not raw_from:
+        return Response(content=_EMPTY_TWIML, media_type="application/xml")
+
+    from_phone = normalize_e164(raw_from)
+    body_text = params.get("Body", "").strip()
+    lat_str = params.get("Latitude")
+    lon_str = params.get("Longitude")
+    num_media = int(params.get("NumMedia") or "0")
+
+    now = datetime.now(UTC)
+    if lat_str and lon_str:
+        inbound = InboundWhatsAppMessage(
+            wa_message_id=message_sid,
+            from_phone=from_phone,
+            from_user_id=raw_from,
+            msg_type="location",
+            lat=float(lat_str),
+            lon=float(lon_str),
+            timestamp=now,
+        )
+    elif num_media > 0 and params.get("MediaUrl0"):
+        inbound = InboundWhatsAppMessage(
+            wa_message_id=message_sid,
+            from_phone=from_phone,
+            from_user_id=raw_from,
+            msg_type="audio",
+            media_id=params.get("MediaUrl0"),
+            mime_type=params.get("MediaContentType0"),
+            timestamp=now,
+        )
+    else:
+        inbound = InboundWhatsAppMessage(
+            wa_message_id=message_sid,
+            from_phone=from_phone,
+            from_user_id=raw_from,
+            msg_type="text",
+            text=body_text,
+            timestamp=now,
+        )
+
+    claimed = await _claim_message(db, inbound)
+    if claimed and inbound.msg_type == "text":
+        code_match = _LOGIN_CODE_RE.fullmatch(body_text)
+        if code_match:
+            verified = await UserService().verify_whatsapp_web_login_code(
+                db, from_phone, code_match.group(1)
+            )
+            if verified:
+                return Response(content=_VERIFIED_TWIML, media_type="application/xml")
+
     await db.commit()
+    if claimed:
+        background_tasks.add_task(_process_messages, [inbound])
 
-    if fresh:
-        background_tasks.add_task(_process_messages, fresh)
-    return {"status": "ok"}
+    return Response(content=_EMPTY_TWIML, media_type="application/xml")

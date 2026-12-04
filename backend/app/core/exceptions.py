@@ -133,7 +133,7 @@ class ValidationDomainError(DomainError):
 
 
 class ExternalProviderError(DomainError):
-    """An upstream provider (WhatsApp, Bhashini, Copernicus, MOSDAC, OSRM, ...) failed."""
+    """An upstream provider (WhatsApp, Sarvam AI, Copernicus, MOSDAC, OSRM, ...) failed."""
 
     code = "EXTERNAL_PROVIDER_ERROR"
     message = "An upstream provider failed to respond correctly."

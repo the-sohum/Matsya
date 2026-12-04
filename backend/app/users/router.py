@@ -41,10 +41,11 @@ from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
 from app.core.dependencies import get_current_user, get_db, get_messaging
 from app.core.exceptions import AuthenticationError, RateLimitError
 from app.core.protocols import MessagingProvider
@@ -56,12 +57,15 @@ from app.core.security import (
 )
 from app.users.models import EmergencyContact, User
 from app.users.schemas import (
+    DevWhatsappVerifyIn,
+    DevWhatsappVerifyOut,
     EmergencyContactCreateIn,
     EmergencyContactOut,
     RefreshTokenIn,
     TokenPairOut,
     UserProfileOut,
     UserProfileUpdateIn,
+    WebLoginStartIn,
     WebLoginStartOut,
     WebLoginStatusOut,
 )
@@ -112,17 +116,20 @@ class RateLimiter:
 def limit_by_ip(limiter: RateLimiter) -> Callable[[Request], Awaitable[None]]:
     # Behind a proxy, configure trusted proxy headers or all users share one IP.
     async def dependency(request: Request) -> None:
+        settings = get_settings()
+        if settings.DEBUG or settings.APP_ENV.lower() in ("dev", "development", "local"):
+            return
         limiter.check(request.client.host if request.client else "unknown")
 
     return dependency
 
 
 # Starting values: many users on one mobile network may share an IP address.
-start_limit = limit_by_ip(RateLimiter(limit=5, window_seconds=60))
-status_limit = limit_by_ip(RateLimiter(limit=60, window_seconds=60))
-refresh_limit = limit_by_ip(RateLimiter(limit=20, window_seconds=60))
+start_limit = limit_by_ip(RateLimiter(limit=60, window_seconds=60))
+status_limit = limit_by_ip(RateLimiter(limit=240, window_seconds=60))
+refresh_limit = limit_by_ip(RateLimiter(limit=60, window_seconds=60))
 # Per user: each new contact can send a WhatsApp message.
-contact_limiter = RateLimiter(limit=5, window_seconds=3600)
+contact_limiter = RateLimiter(limit=20, window_seconds=3600)
 
 
 def _no_store(response: Response) -> None:
@@ -139,8 +146,13 @@ def _no_store(response: Response) -> None:
     dependencies=[Depends(start_limit), Depends(_no_store)],
     tags=["auth"],
 )
-async def start_login(db: DbSession) -> WebLoginStartOut:
-    return await service.start_whatsapp_web_login(db)
+async def start_login(
+    db: DbSession,
+    body: WebLoginStartIn | None = Body(default=None),
+    phone_number: str | None = None,
+) -> WebLoginStartOut:
+    target_phone = (body.phone if body and body.phone else None) or phone_number
+    return await service.start_whatsapp_web_login(db, phone_number=target_phone)
 
 
 @router.get(
@@ -151,6 +163,27 @@ async def start_login(db: DbSession) -> WebLoginStartOut:
 )
 async def login_status(login_id: UUID, db: DbSession) -> WebLoginStatusOut:
     return await service.poll_whatsapp_web_login(db, login_id)
+
+
+@router.post(
+    "/auth/whatsapp/dev-verify",
+    response_model=DevWhatsappVerifyOut,
+    dependencies=[Depends(start_limit), Depends(_no_store)],
+    tags=["auth"],
+)
+async def dev_verify_login(
+    body: DevWhatsappVerifyIn, db: DbSession
+) -> DevWhatsappVerifyOut:
+    """Local dev helper verifying a login code in Postgres and returning JWT tokens directly."""
+    tokens = await service.dev_verify_and_issue_tokens(db, body.phone_number, body.code)
+    if tokens is None:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Invalid or expired login code.")
+    return DevWhatsappVerifyOut(
+        verified=True,
+        access_token=tokens.access_token,
+        refresh_token=tokens.refresh_token,
+        token_type="bearer",
+    )
 
 
 @router.post(

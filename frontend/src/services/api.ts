@@ -32,7 +32,7 @@ export function toBackendStrictLang(lang: AppLanguage): BackendStrictLanguage {
 
 export const apiClient = axios.create({
   baseURL: API_BASE_URL,
-  timeout: 15000,
+  timeout: 45000,
 });
 
 apiClient.interceptors.request.use((config) => {
@@ -54,6 +54,9 @@ export function extractApiError(err: unknown): string {
     }
     if (axErr.response?.data?.message) {
       return axErr.response.data.message;
+    }
+    if (axErr.code === 'ECONNABORTED' || axErr.message?.toLowerCase().includes('timeout')) {
+      return 'Request timed out waiting for the coastal voice assistant. Please try again.';
     }
     if (axErr.code === 'ERR_NETWORK') {
       return 'Backend API unreachable at ' + API_BASE_URL;
@@ -222,6 +225,7 @@ export interface ChatAnswerOut {
   session_id: string;
   answer: string;
   intent: string;
+  transcript?: string | null;
   citations: CitationOut[];
   is_deterministic_status: boolean;
   audio_url?: string | null;
@@ -240,6 +244,7 @@ export interface WebLoginStartOut {
   code: string;
   whatsapp_deep_link: string;
   expires_at: string;
+  otp_sent?: boolean;
 }
 
 export interface WebLoginStatusOut {
@@ -360,33 +365,55 @@ export async function askAssistantText(payload: {
   language: AppLanguage;
   site_id?: string | null;
   session_id?: string | null;
+  lat?: number | null;
+  lon?: number | null;
 }): Promise<ChatAnswerOut> {
-  const { data } = await apiClient.post<ChatAnswerOut>('/api/v1/assistant/chat', {
-    query: payload.query,
-    language: payload.language,
-    site_id: payload.site_id ?? null,
-    session_id: payload.session_id ?? null,
-  });
+  const { data } = await apiClient.post<ChatAnswerOut>(
+    '/api/v1/assistant/chat',
+    {
+      query: payload.query,
+      language: payload.language,
+      site_id: payload.site_id ?? null,
+      session_id: payload.session_id ?? null,
+      lat: payload.lat ?? null,
+      lon: payload.lon ?? null,
+    },
+    { timeout: 60000 },
+  );
   return data;
 }
 
 export async function askAssistantVoice(payload: {
   audioBlob: Blob;
+  filename?: string;
   langHint?: AppLanguage;
   siteId?: string | null;
   sessionId?: string | null;
+  lat?: number | null;
+  lon?: number | null;
   wantTtsReply?: boolean;
 }): Promise<ChatAnswerOut> {
   const formData = new FormData();
-  const ext = payload.audioBlob.type.includes('wav') ? 'wav' : 'webm';
-  formData.append('file', payload.audioBlob, `voice-query.${ext}`);
+  const ext = payload.filename
+    ? payload.filename.split('.').pop() || 'webm'
+    : payload.audioBlob.type.includes('wav')
+      ? 'wav'
+      : payload.audioBlob.type.includes('mp4')
+        ? 'm4a'
+        : payload.audioBlob.type.includes('ogg')
+          ? 'ogg'
+          : 'webm';
+  formData.append('file', payload.audioBlob, payload.filename || `voice-query.${ext}`);
   if (payload.langHint) formData.append('lang_hint', payload.langHint);
   if (payload.siteId) formData.append('site_id', payload.siteId);
   if (payload.sessionId) formData.append('session_id', payload.sessionId);
+  if (payload.lat !== undefined && payload.lat !== null) formData.append('lat', String(payload.lat));
+  if (payload.lon !== undefined && payload.lon !== null) formData.append('lon', String(payload.lon));
   formData.append('want_tts_reply', String(payload.wantTtsReply ?? true));
 
   const { data } = await apiClient.post<ChatAnswerOut>('/api/v1/assistant/voice', formData, {
     headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: 60000,
   });
   return data;
 }
@@ -395,10 +422,14 @@ export async function synthesizeAssistantSpeech(
   text: string,
   lang: AppLanguage,
 ): Promise<TtsResponseOut> {
-  const { data } = await apiClient.post<TtsResponseOut>('/api/v1/assistant/tts', {
-    text: text.slice(0, 4000),
-    language: toBackendStrictLang(lang),
-  });
+  const { data } = await apiClient.post<TtsResponseOut>(
+    '/api/v1/assistant/tts',
+    {
+      text: text.slice(0, 4000),
+      language: lang,
+    },
+    { timeout: 60000 },
+  );
   return data;
 }
 
@@ -415,8 +446,11 @@ export async function fetchCyclones(): Promise<CycloneOut[]> {
   return data;
 }
 
-export async function startWhatsappLogin(): Promise<WebLoginStartOut> {
-  const { data } = await apiClient.post<WebLoginStartOut>('/api/v1/auth/whatsapp/start');
+export async function startWhatsappLogin(phone?: string): Promise<WebLoginStartOut> {
+  const { data } = await apiClient.post<WebLoginStartOut>(
+    '/api/v1/auth/whatsapp/start',
+    phone ? { phone } : undefined,
+  );
   return data;
 }
 
@@ -424,6 +458,34 @@ export async function pollWhatsappLogin(loginId: string): Promise<WebLoginStatus
   const { data } = await apiClient.get<WebLoginStatusOut>(
     `/api/v1/auth/whatsapp/status/${loginId}`,
   );
+  return data;
+}
+
+export async function broadcastCoastalAlert(
+  message: string,
+  phoneNumbers: string[] = [],
+): Promise<{ dispatched_count: number }> {
+  const { data } = await apiClient.post<{ dispatched_count: number }>(
+    '/api/v1/safety/broadcast',
+    null,
+    { params: { message, phone_numbers: phoneNumbers } },
+  );
+  return data;
+}
+
+export async function devVerifyWhatsappLogin(
+  code: string,
+  phoneNumber = '+919800000001',
+): Promise<{
+  verified: boolean;
+  access_token?: string | null;
+  refresh_token?: string | null;
+}> {
+  const { data } = await apiClient.post<{
+    verified: boolean;
+    access_token?: string | null;
+    refresh_token?: string | null;
+  }>('/api/v1/auth/whatsapp/dev-verify', { code, phone_number: phoneNumber });
   return data;
 }
 

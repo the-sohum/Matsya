@@ -185,7 +185,7 @@ class MessagingProvider(Protocol):
 
 @runtime_checkable
 class STTProvider(Protocol):
-    """Speech-to-text (Bhashini / AI4Bharat IndicConformer)."""
+    """Speech-to-text (Sarvam AI / AI4Bharat IndicConformer)."""
 
     async def transcribe(
         self,
@@ -197,14 +197,14 @@ class STTProvider(Protocol):
 
 @runtime_checkable
 class TTSProvider(Protocol):
-    """Text-to-speech (Bhashini)."""
+    """Text-to-speech (Sarvam AI)."""
 
     async def synthesize(self, text: str, lang: str) -> AudioResult: ...
 
 
 @runtime_checkable
 class TranslationProvider(Protocol):
-    """Text translation (Bhashini / IndicTrans2)."""
+    """Text translation (Sarvam AI / IndicTrans2)."""
 
     async def translate(self, text: str, source_lang: str, target_lang: str) -> str: ...
 

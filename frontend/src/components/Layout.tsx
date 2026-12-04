@@ -20,6 +20,8 @@ import { useLanguage } from '../context/LanguageContext';
 import { SUPPORTED_LANGUAGES, type AppLanguage } from '../context/translations';
 import {
   clearAuthTokens,
+  devVerifyWhatsappLogin,
+  extractApiError,
   fetchHealth,
   getAuthToken,
   pollWhatsappLogin,
@@ -42,6 +44,10 @@ export const Layout: React.FC<LayoutProps> = ({ children }) => {
   const [loginSession, setLoginSession] = useState<WebLoginStartOut | null>(null);
   const [loginStatusMsg, setLoginStatusMsg] = useState<string | null>(null);
   const [loginError, setLoginError] = useState<string | null>(null);
+  const [waPhone, setWaPhone] = useState('+918867767385');
+  const [sendingCode, setSendingCode] = useState(false);
+  const [devPhone, setDevPhone] = useState('+918867767385');
+  const [devVerifying, setDevVerifying] = useState(false);
 
   useEffect(() => {
     setDrawerOpen(false);
@@ -95,10 +101,28 @@ export const Layout: React.FC<LayoutProps> = ({ children }) => {
     try {
       const data = await startWhatsappLogin();
       setLoginSession(data);
-      setLoginStatusMsg('Send the code on WhatsApp to finish signing in.');
+      setLoginStatusMsg('Send the code to your WhatsApp or tap Open WhatsApp below.');
     } catch (err) {
-      setLoginError(err instanceof Error ? err.message : 'Could not start WhatsApp login.');
+      setLoginError(extractApiError(err));
       setLoginStatusMsg(null);
+    }
+  };
+
+  const handleSendWhatsAppCode = async () => {
+    setSendingCode(true);
+    setLoginError(null);
+    try {
+      const data = await startWhatsappLogin(waPhone.trim());
+      setLoginSession(data);
+      setLoginStatusMsg(
+        data.otp_sent
+          ? `Verification code sent to ${waPhone}. Reply LOGIN ${data.code} on WhatsApp.`
+          : `Code ready! Tap Open WhatsApp below to send LOGIN ${data.code}.`,
+      );
+    } catch (err) {
+      setLoginError(extractApiError(err));
+    } finally {
+      setSendingCode(false);
     }
   };
 
@@ -372,6 +396,30 @@ export const Layout: React.FC<LayoutProps> = ({ children }) => {
                 {loginError}
               </p>
             )}
+            <div className="space-y-2">
+              <label htmlFor="wa-phone-input" className="text-label-sm font-bold text-secondary block">
+                WhatsApp Number (Sandbox Joined)
+              </label>
+              <div className="flex gap-2">
+                <input
+                  id="wa-phone-input"
+                  type="tel"
+                  value={waPhone}
+                  onChange={(e) => setWaPhone(e.target.value)}
+                  placeholder="+918867767385"
+                  className="flex-1 min-h-[44px] px-3 rounded-md border border-outline-variant bg-white text-body-md font-medium"
+                />
+                <button
+                  type="button"
+                  disabled={sendingCode || !waPhone.trim()}
+                  onClick={handleSendWhatsAppCode}
+                  className="min-h-[44px] px-4 rounded-md bg-primary text-on-primary font-label font-bold text-sm hover:bg-slate-800 disabled:opacity-60 whitespace-nowrap"
+                >
+                  {sendingCode ? 'Sending...' : 'Send Code to WhatsApp'}
+                </button>
+              </div>
+            </div>
+
             {loginSession && (
               <div className="bg-secondary-container text-on-secondary-container p-4 rounded-lg space-y-3">
                 <p className="text-label-md font-bold uppercase tracking-wider">Login Code</p>
@@ -386,6 +434,57 @@ export const Layout: React.FC<LayoutProps> = ({ children }) => {
                 >
                   Open WhatsApp
                 </a>
+
+                <details className="pt-3 border-t border-outline-variant">
+                  <summary className="text-label-sm font-bold text-secondary cursor-pointer select-none">
+                    Local Dev Quick Sign-In
+                  </summary>
+                  <div className="mt-2 flex gap-2">
+                    <input
+                      type="tel"
+                      value={devPhone}
+                      onChange={(e) => setDevPhone(e.target.value)}
+                      placeholder="+918867767385"
+                      className="flex-1 min-h-[44px] px-3 rounded-md border border-outline-variant bg-white text-body-md font-medium"
+                    />
+                    <button
+                      type="button"
+                      disabled={devVerifying}
+                      onClick={async () => {
+                        setDevVerifying(true);
+                        setLoginError(null);
+                        try {
+                          const verifyRes = await devVerifyWhatsappLogin(
+                            loginSession.code,
+                            devPhone,
+                          );
+                          if (verifyRes.access_token) {
+                            saveAuthTokens(verifyRes.access_token, verifyRes.refresh_token);
+                            setIsLoggedIn(true);
+                            setLoginModalOpen(false);
+                            setLoginSession(null);
+                            setLoginStatusMsg(null);
+                            return;
+                          }
+                          const res = await pollWhatsappLogin(loginSession.login_id);
+                          if (res.status === 'VERIFIED' && res.access_token) {
+                            saveAuthTokens(res.access_token, res.refresh_token);
+                            setIsLoggedIn(true);
+                            setLoginModalOpen(false);
+                            setLoginSession(null);
+                          }
+                        } catch (err) {
+                          setLoginError(extractApiError(err));
+                        } finally {
+                          setDevVerifying(false);
+                        }
+                      }}
+                      className="min-h-[44px] px-4 rounded-md bg-primary text-on-primary font-label font-bold text-sm hover:bg-slate-800 disabled:opacity-60"
+                    >
+                      {devVerifying ? 'Verifying...' : 'Verify Locally'}
+                    </button>
+                  </div>
+                </details>
               </div>
             )}
           </div>
